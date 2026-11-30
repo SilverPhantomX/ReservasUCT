@@ -8,8 +8,8 @@ from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 from kivymd.app import MDApp
 from kivy.metrics import dp
 from kivy.utils import get_color_from_hex
-from models.usuario_model import Usuario
 from views.componentes import mostrar_dialogo
+from services.tareas import ejecutar_tarea
 
 AZUL = get_color_from_hex("#01568e")
 
@@ -17,6 +17,7 @@ class RegistroScreen(Screen):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self.procesando = False
 
         principal = MDBoxLayout(orientation="vertical")
 
@@ -76,7 +77,7 @@ class RegistroScreen(Screen):
         # Contraseña
         self.campo_contrasena = MDTextField(
             MDTextFieldHintText(text="Contraseña"),
-            mode="outlined"
+            mode="outlined", password=True
         )
 
         contenido.add_widget(self.campo_nombre)
@@ -160,29 +161,77 @@ class RegistroScreen(Screen):
         self.add_widget(principal)
         
     def crear_cuenta(self, *args):
+
+        if self.procesando:
+            return
+
         app = MDApp.get_running_app()
 
-        usuario = Usuario(
-            self.campo_nombre.text,
-            self.campo_correo.text,
-            self.campo_contrasena.text,
-            "Estudiante"
+        nombre = self.campo_nombre.text.strip()
+        correo = self.campo_correo.text.strip()
+        contrasena = self.campo_contrasena.text
+
+        if not nombre or not correo or not contrasena:
+            mostrar_dialogo(
+                "Error",
+                "Debes completar todos los campos."
+            )
+            return
+
+        if not 2 <= len(nombre) <= 100:
+            mostrar_dialogo(
+                "Error",
+                "El nombre debe tener entre 2 y 100 caracteres."
+            )
+            return
+
+        if not 8 <= len(contrasena) <= 128:
+            mostrar_dialogo(
+                "Error",
+                "La contraseña debe tener entre 8 y 128 caracteres."
+            )
+            return
+
+        self.procesando = True
+
+        ejecutar_tarea(
+            tarea=lambda: app.sesion.registrar(
+                nombre,
+                correo,
+                contrasena
+            ),
+            al_completar=self.resultado_registro,
+            al_error=self.error_registro
         )
+        
+    def resultado_registro(self, errores):
 
-        errores = app.gestor_usuarios.agregar(usuario)
-
+        self.procesando = False
+    
         if errores:
             mostrar_dialogo(
                 "No se pudo crear la cuenta",
                 "\n".join(errores)
             )
             return
-
+    
+        self.campo_nombre.text = ""
+        self.campo_correo.text = ""
+        self.campo_contrasena.text = ""
+    
+        self.manager.current = "login"
+    
         mostrar_dialogo(
             "Cuenta creada",
             "Usuario registrado correctamente."
         )
-
-        self.campo_nombre.text = ""
-        self.campo_correo.text = ""
-        self.campo_contrasena.text = ""
+    
+    
+    def error_registro(self, mensaje):
+    
+        self.procesando = False
+    
+        mostrar_dialogo(
+            "Error",
+            mensaje
+        )

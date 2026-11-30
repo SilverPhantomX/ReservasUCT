@@ -1,10 +1,10 @@
-from kivy.uix.screenmanager import Screen
+from kivymd.uix.screen import MDScreen
 from kivymd.uix.label import MDLabel
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.scrollview import MDScrollView
 from kivy.metrics import dp
 from kivymd.app import MDApp
-from services.persistencia_sesion import cerrar_sesion
+from services.tareas import ejecutar_tarea
 from views.componentes import (banner, icono_grande, tarjeta, fila_dato, indicador, boton_contorno, boton_enlace, mostrar_dialogo)
 from views.estilos import AZUL, GUINDA, GRIS_TEXTO, BLANCO
 
@@ -19,10 +19,11 @@ ESTADOS_PERFIL = [
 def label(texto="", **kwargs):
     return MDLabel(text=texto, adaptive_height=True, **kwargs)
 
-class PerfilView(Screen):
+class PerfilView(MDScreen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+        self.cerrando = False
         # Labels que se rellenan en on_enter con los datos del usuario actual
         self.lbl_nombre = label(halign="center", bold=True, font_style="Title", role="large")
         self.lbl_correo = label(halign="center", theme_text_color="Custom", text_color=GRIS_TEXTO)
@@ -83,24 +84,15 @@ class PerfilView(Screen):
     def actualizar(self):
         app = MDApp.get_running_app()
 
-        usuario = app.usuario_actual
+        usuario = app.sesion.usuario or {}
+        self.lbl_nombre.text = usuario.get("nombre", "")
+        self.lbl_correo.text = usuario.get("correo", "")
+        self.lbl_rol.text = "Usuario"
+        self.lbl_registro.text = str(usuario.get("fecha_registro", ""))[:10]
+        self.lbl_total.text = "Pendiente de conectar"
+        for numero in self.lbl_estados.values():
+            numero.text = "—"
 
-        if usuario is None:
-            self.manager.current = "login"
-            return
-
-        resumen = app.gestor.resumen_de(usuario)
-
-        self.lbl_nombre.text = usuario.nombre
-        self.lbl_correo.text = usuario.correo
-        self.lbl_rol.text = usuario.rol
-        self.lbl_registro.text = usuario.fecha_registro
-
-        self.lbl_total.text = f"{resumen['total']} en total"
-
-        for estado, numero in self.lbl_estados.items():
-            numero.text = str(resumen[estado])
-            
     def ir_a_reservas(self, *args):
         self.manager.current = "reservas"
         
@@ -116,9 +108,23 @@ class PerfilView(Screen):
         
     def cerrar_sesion(self):
         app = MDApp.get_running_app()
-    
-        cerrar_sesion()
-    
-        app.usuario_actual = None
-    
+        if self.cerrando:
+            return
+        self.cerrando = True
+        app.barra.disabled = True
+        ejecutar_tarea(app.sesion.cerrar, self.resultado_cierre, self.error_cierre)
+
+    def resultado_cierre(self, errores):
+        self.cerrando = False
+        app = MDApp.get_running_app()
+        app.barra.marcar()
+        if errores:
+            mostrar_dialogo("Error", "\n".join(errores))
+            return
+        self.manager.get_screen("inicio").limpiar()
         self.manager.current = "login"
+
+    def error_cierre(self, mensaje):
+        self.cerrando = False
+        MDApp.get_running_app().barra.marcar()
+        mostrar_dialogo("Error", mensaje)

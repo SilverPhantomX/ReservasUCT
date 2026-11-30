@@ -10,9 +10,9 @@ from kivymd.uix.scrollview import MDScrollView
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 from models.reserva_model import (SALAS, HORAS, MOTIVOS, MAX_ACOMPANANTES)
 from kivy.utils import get_color_from_hex
-from models.reserva_model import Reserva
-from services.analytics_service import registrar_evento
-from services.remote_config import obtener_texto_confirmacion
+
+
+
 from views.componentes import mostrar_dialogo
 
 AZUL = get_color_from_hex("#01568e")
@@ -28,6 +28,7 @@ class FormularioScreen(MDScreen):
         formulario = MDBoxLayout(orientation="vertical", adaptive_height=True, padding=dp(20), spacing=dp(14))
         self.campo_nombre = MDTextField(MDTextFieldHintText(text="Nombre completo"), mode="outlined")
         self.campo_correo = MDTextField(MDTextFieldHintText(text="Correo (ej: jperez@uct.cl)"), mode="outlined")
+        formulario.add_widget(MDLabel(text="Vista provisional: no permite crear reservas.", halign="center", adaptive_height=True))
         formulario.add_widget(self.campo_nombre)
         formulario.add_widget(self.campo_correo)
         
@@ -54,7 +55,9 @@ class FormularioScreen(MDScreen):
         formulario.add_widget(self.crear_boton_menu("motivo", "Motivo de la reserva", MOTIVOS))
         formulario.add_widget(self.crear_boton_menu("acompanantes", "Acompañantes: 0", list(range(MAX_ACOMPANANTES + 1))))
         
-        formulario.add_widget(self.crear_boton(obtener_texto_confirmacion(), GUINDA,self.confirmar_reserva))
+        confirmar = self.crear_boton("CONFIRMAR RESERVA", GUINDA, lambda *_: None)
+        confirmar.disabled = True
+        formulario.add_widget(confirmar)
         formulario.add_widget(self.crear_boton("VER MIS RESERVAS", AZUL, self.ir_a_reservas))
         
 
@@ -76,174 +79,19 @@ class FormularioScreen(MDScreen):
 
     def crear_boton_menu(self, campo, texto, opciones):
         texto_boton = MDButtonText(text=texto, pos_hint={"center_x": 0.5,"center_y": 0.5})
-        MDApp.get_running_app().textos_botones[campo] = texto_boton
-        boton = MDButton(texto_boton, style="outlined", theme_width="Custom", size_hint_x=1)
-        boton.bind(on_release=lambda x: self.abrir_menu(x, campo, opciones))
+        boton = MDButton(texto_boton, style="outlined", theme_width="Custom", size_hint_x=1, disabled=True)
         return boton
-    
-    def abrir_menu(self, boton, campo, opciones):
-        app = MDApp.get_running_app()
-
-        # Si quiere elegir una hora, primero debe existir fecha y sala
-        if campo in ["hora_inicio", "hora_termino"]:
-
-            if app.seleccion["dia"] is None:
-                mostrar_dialogo(
-                    "Fecha requerida",
-                    "Primero debes seleccionar una fecha."
-                )
-                return
-
-            if app.seleccion["sala"] is None:
-                mostrar_dialogo(
-                    "Sala requerida",
-                    "Primero debes seleccionar una sala."
-                )
-                return
-
-            dia = app.seleccion["dia"]
-            sala = app.seleccion["sala"]
-
-            # Solo muestra horas de inicio libres
-            if campo == "hora_inicio":
-                opciones = app.gestor.obtener_horas_disponibles(
-                    dia,
-                    sala
-                )
-
-                if not opciones:
-                    mostrar_dialogo(
-                        "Sin disponibilidad",
-                        "No quedan horas disponibles para esta sala."
-                    )
-                    return
-
-            # La hora de término depende de la hora de inicio self.crear_boton
-            elif campo == "hora_termino":
-            
-                if app.seleccion["hora_inicio"] is None:
-                    mostrar_dialogo(
-                        "Hora de inicio requerida",
-                        "Primero debes elegir la hora de inicio."
-                    )
-                    return
-    
-                opciones = app.gestor.obtener_horas_termino(
-                    dia,
-                    sala,
-                    app.seleccion["hora_inicio"]
-                )
-    
-        items = [
-            {
-                "text": str(opcion),
-                "on_release": lambda opcion=opcion:
-                    self.elegir(campo, opcion)
-            }
-            for opcion in opciones
-        ]
-    
-        self.menu = MDDropdownMenu(
-            caller=boton,
-            items=items
-        )
-    
-        self.menu.open()
 
     def ir_a_calendario(self, *args):
-            # No se limpia el formulario, para conservar lo que ya escribiste al volver
-            self.manager.current = "calendario"
-    
-    def elegir(self, campo, opcion):
-        
-        app = MDApp.get_running_app()
-        app.seleccion[campo] = opcion
-        
-        if campo == "sala":
-            app.seleccion["hora_inicio"] = None
-            app.seleccion["hora_termino"] = None
-            
-            app.textos_botones["hora_inicio"].text = "Elegir hora de inicio"
-            app.textos_botones["hora_termino"].text = "Elegir hora de termino"
-        
-        if campo == "acompanantes":
-            app.textos_botones[campo].text = f"Acompañantes: {opcion}"
-        else:        
-            app.textos_botones[campo].text = str(opcion)
-        self.menu.dismiss()
-        if campo == "hora_inicio":
-            app.seleccion["hora_termino"] = None
-            app.textos_botones["hora_termino"].text = "Elegir hora de termino"
-            
+        self.manager.current = "calendario"
 
-    def confirmar_reserva(self, *args):
-        app = MDApp.get_running_app()
-        self.reserva_nueva = Reserva(
-            self.campo_nombre.text, self.campo_correo.text, app.seleccion["sala"],
-            app.seleccion["dia"], app.seleccion["hora_inicio"], app.seleccion["hora_termino"], app.seleccion["motivo"], app.seleccion["acompanantes"],
-            None, "Pendiente", app.usuario_actual.correo
-        )
-        errores = self.reserva_nueva.validar()
-        if errores:
-            mostrar_dialogo("Revisa el formulario","\n".join(errores))
-        else:
-            mostrar_dialogo("¿Confirmar reserva?", self.reserva_nueva.resumen(),
-                                [("CANCELAR", None), ("CONFIRMAR",self.guardar_reserva)])
-
-    def guardar_reserva(self, *args):
-        app = MDApp.get_running_app()
-        errores = app.gestor.agregar(self.reserva_nueva)
-        if errores:
-            mostrar_dialogo("No se pudo reservar", "\n".join(errores))
-        else:
-            registrar_evento("reserva_confirmada",
-                    {
-                    "sala": self.reserva_nueva.sala,
-                    "dia": self.reserva_nueva.dia,
-                    "hora_inicio": self.reserva_nueva.hora_inicio,
-                    "hora_termino": self.reserva_nueva.hora_termino
-                    })
-
-            self.limpiar_formulario()
-            self.ir_a_reservas()
-
-    def ir_a_reservas(self, *args):    
+    def ir_a_reservas(self, *args):
         self.manager.current = "reservas"
-        
-        
+
     def recibir_fecha(self, fecha):
+        self.texto_fecha.text = fecha
 
-        # Guardamos también la fecha en la selección de la app
-        app = MDApp.get_running_app()
-        app.seleccion["dia"] = fecha
-
-        # La mostramos en el formulario
-        self.texto_fecha.text = f"Fecha: {fecha}"
-        
-    def limpiar_formulario(self):
-        app = MDApp.get_running_app()
-
-        # Limpiar campos de texto
-        self.campo_nombre.text = ""
-        self.campo_correo.text = ""
-
-        # Reiniciar selección
-        app.seleccion = {
-                "sala": None,
-                "dia": None,
-                "hora_inicio": None,
-                "hora_termino": None,
-                "motivo": None,
-                "acompanantes": 0
-        }
-
-        app.textos_botones["sala"].text = "Elegir sala"
-        app.textos_botones["hora_inicio"].text = "Elegir hora de inicio"
-        app.textos_botones["hora_termino"].text = "Elegir hora de termino"
-        app.textos_botones["motivo"].text = "Motivo de la reserva"
-        app.textos_botones["acompanantes"].text = "Acompañantes: 0"
-        
-
-        # Reiniciar fecha
-        self.texto_fecha.text = "Fecha no seleccionada"
-        
+    def on_pre_enter(self, *args):
+        usuario = MDApp.get_running_app().sesion.usuario or {}
+        self.campo_nombre.text = usuario.get("nombre", "")
+        self.campo_correo.text = usuario.get("correo", "")

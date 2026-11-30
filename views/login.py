@@ -8,8 +8,8 @@ from kivy.metrics import dp
 from kivymd.app import MDApp
 from kivy.utils import get_color_from_hex
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
-from services.persistencia_sesion import guardar_sesion
-from services.analytics_service import registrar_evento
+from services.tareas import ejecutar_tarea
+
 from views.componentes import mostrar_dialogo
 
 AZUL = get_color_from_hex("#01568e")
@@ -17,6 +17,7 @@ AZUL = get_color_from_hex("#01568e")
 class LoginScreen(Screen):
     def __init__(self, **kwargs):
             super().__init__(**kwargs)
+            self.procesando = False
             principal = MDBoxLayout(orientation="vertical") #layout de la app
             
             
@@ -47,7 +48,7 @@ class LoginScreen(Screen):
                                               font_size=dp(70)))
             
             self.campo_correo = MDTextField(MDTextFieldHintText(text="Correo"), mode="outlined")
-            self.campo_contrasena = MDTextField(MDTextFieldHintText(text="Contraseña"), mode="outlined")
+            self.campo_contrasena = MDTextField(MDTextFieldHintText(text="Contraseña"), mode="outlined", password=True)
 
             contenido.add_widget(self.campo_correo)
             contenido.add_widget(self.campo_contrasena)
@@ -98,26 +99,56 @@ class LoginScreen(Screen):
             self.add_widget(principal)
             
     def iniciar_sesion(self, *args):
+
+        if self.procesando:
+            return
+        
         app = MDApp.get_running_app()
         
-        
-
         correo = self.campo_correo.text.strip()
         contrasena = self.campo_contrasena.text
-
-        for usuario in app.gestor_usuarios.usuarios:
-
-            if (usuario.correo == correo and usuario.contrasena == contrasena):
-                
-                app.usuario_actual = usuario
-                registrar_evento("login_exitoso", {"correo": usuario.correo, "rol": usuario.rol})
-                
-                guardar_sesion(usuario)
-
-                self.manager.current = "calendario"
-                return
+        
+        if not correo or not contrasena:
+            mostrar_dialogo(
+                "Error",
+                "Debes completar todos los campos."
+            )
             
-        registrar_evento( "login_fallido", {"correo": correo})
-        mostrar_dialogo("Error", "Correo o contraseña incorrectos.")
+            return
         
+        self.procesando = True
         
+        ejecutar_tarea(
+            tarea=lambda: app.sesion.iniciar(
+                correo,
+                contrasena
+            ),
+            al_completar=self.resultado_login,
+            al_error=self.error_login
+        )
+        
+    def resultado_login(self, errores):
+
+        self.procesando = False
+    
+        if errores:
+            mostrar_dialogo(
+                "Error",
+                "\n".join(errores)
+            )
+            return
+    
+        self.campo_correo.text = ""
+        self.campo_contrasena.text = ""
+    
+        self.manager.current = "inicio"
+    
+    
+    def error_login(self, mensaje):
+    
+        self.procesando = False
+    
+        mostrar_dialogo(
+            "Error",
+            mensaje
+        )
