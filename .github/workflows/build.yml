@@ -39,7 +39,8 @@ jobs:
           sudo apt-get install -y \
             git zip unzip build-essential \
             autoconf automake autopoint gettext \
-            libtool pkg-config zlib1g-dev \
+            libtool libtool-bin libltdl-dev \
+            pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev \
             libtinfo6 cmake libffi-dev \
             libssl-dev libcairo2-dev
