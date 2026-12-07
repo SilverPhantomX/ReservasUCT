@@ -10,7 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
 
       - name: Configurar Python
         uses: actions/setup-python@v5
@@ -23,7 +24,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias del sistema
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -34,10 +35,11 @@ jobs:
             libtinfo6 cmake libffi-dev \
             libssl-dev libcairo2-dev
 
-      - name: Instalar Buildozer
+      - name: Instalar Buildozer y Cython
         run: |
           pip install buildozer==1.6.0 setuptools
           pip install cython==0.29.34
+
       - name: Preparar Android SDK
         run: |
           SDK=/usr/local/lib/android/sdk
@@ -55,9 +57,9 @@ jobs:
 
           test -x "$SDK/build-tools/35.0.0/aidl"
 
-
       - name: Compilar APK
-        run: buildozer -v android debug
+        run: |
+          buildozer -v android debug
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
