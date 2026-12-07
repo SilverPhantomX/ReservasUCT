@@ -9,6 +9,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
 
+    env:
+      ANDROID_HOME: /home/runner/.android/sdk
+      ANDROID_SDK_ROOT: /home/runner/.android/sdk
+
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
@@ -23,6 +27,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Instalar dependencias del sistema
         run: |
@@ -40,22 +49,21 @@ jobs:
           pip install buildozer==1.6.0 setuptools
           pip install cython==0.29.34
 
-      - name: Preparar Android SDK
+      - name: Verificar Android SDK
         run: |
-          SDK=/usr/local/lib/android/sdk
+          sdkmanager --version
 
-          sdkmanager --sdk_root="$SDK" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          mkdir -p "$ANDROID_HOME/tools/bin"
 
-          mkdir -p "$SDK/tools/bin"
+          printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' \
+            "$(command -v sdkmanager)" \
+            > "$ANDROID_HOME/tools/bin/sdkmanager"
 
-          if [ ! -f "$SDK/tools/bin/sdkmanager" ]; then
-            ln -s "$(command -v sdkmanager)" "$SDK/tools/bin/sdkmanager"
-          fi
+          chmod +x "$ANDROID_HOME/tools/bin/sdkmanager"
 
-          test -x "$SDK/build-tools/35.0.0/aidl"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aidl"
+
+          echo "Android SDK configurado correctamente"
 
       - name: Compilar APK
         run: |
