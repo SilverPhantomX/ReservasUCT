@@ -18,12 +18,13 @@ requirements = python3==3.12.9,hostpython3==3.12.9,kivy==2.3.1,kivymd==2.0.0,pil
 orientation = portrait
 fullscreen = 0
 
-# Permisos de Android
+# Permisos
 android.permissions = INTERNET,ACCESS_NETWORK_STATE
 
 # Versiones de Android
 android.api = 35
-android.minapi = 24
+android.minapi = 26
+android.ndk_api = 26
 android.ndk = 28c
 
 # Arquitectura
