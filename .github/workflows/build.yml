@@ -38,6 +38,23 @@ jobs:
         run: |
           pip install buildozer==1.6.0 setuptools
           pip install cython==0.29.34
+      - name: Preparar Android SDK
+        run: |
+          SDK=/usr/local/lib/android/sdk
+
+          sdkmanager --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+          mkdir -p "$SDK/tools/bin"
+
+          if [ ! -f "$SDK/tools/bin/sdkmanager" ]; then
+            ln -s "$(command -v sdkmanager)" "$SDK/tools/bin/sdkmanager"
+          fi
+
+          test -x "$SDK/build-tools/35.0.0/aidl"
+
 
       - name: Compilar APK
         run: buildozer -v android debug
