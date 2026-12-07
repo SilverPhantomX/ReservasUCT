@@ -3,7 +3,7 @@ from kivy.core.window import Window
 from kivymd.uix.screenmanager import MDScreenManager
 from services.gestor import GestorReservas
 from kivymd.uix.boxlayout import MDBoxLayout
-
+from kivy.utils import platform
 from views.barra_navegacion import BarraNavegacion
 from views.calendario import Calendario
 from views.formulario import FormularioScreen
@@ -14,7 +14,8 @@ from views.login import LoginScreen
 from views.registro import RegistroScreen
 from services.persistencia_sesion import cargar_sesion
 
-Window.size = (400, 600)
+if platform in ("win", "linux", "macosx"):
+    Window.size = (400, 600)
 
 class MiApp(MDApp):
     def build(self):
