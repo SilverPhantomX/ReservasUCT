@@ -4,7 +4,7 @@
 title = ReservasUCT
 package.name = reservasuct
 package.domain = org.uct
-version = 0.1
+version = 0.2
 
 # Archivos del proyecto
 source.dir = .
@@ -12,7 +12,7 @@ source.include_exts = py,png,jpg,jpeg,kv,atlas,json,db,sqlite,txt,ttf
 source.exclude_dirs = .git,.github,.venv,venv,tests,bin,.buildozer
 
 # Dependencias
-requirements = python3==3.12.9,hostpython3==3.12.9,kivy==2.3.1,kivymd==2.0.0,pillow,materialyoucolor==3.0.3,materialshapes,pycairo,exceptiongroup,asyncgui,asynckivy,android,requests
+requirements = python3==3.14.2,hostpython3==3.14.2,kivy==2.3.2,kivymd==2.0.0,pillow,materialyoucolor==3.0.3,materialshapes,pycairo,exceptiongroup,asyncgui,asynckivy,android,requests
 
 # Configuracion visual
 orientation = portrait
