@@ -1,0 +1,50 @@
+name: Compilar APK ReservasUCT
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip build-essential \
+            autoconf automake autopoint gettext \
+            libtool pkg-config zlib1g-dev \
+            libncurses5-dev libncursesw5-dev \
+            libtinfo6 cmake libffi-dev \
+            libssl-dev libcairo2-dev
+
+      - name: Instalar Buildozer
+        run: |
+          pip install buildozer==1.6.0 setuptools
+          pip install cython==0.29.34
+
+      - name: Compilar APK
+        run: buildozer -v android debug
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReservasUCT-apk
+          path: bin/*.apk
+          if-no-files-found: error
