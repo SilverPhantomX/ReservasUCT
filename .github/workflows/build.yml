@@ -1,0 +1,23 @@
+name: Compilar APK ReservasUCT
+on:
+  push:
+    branches: [ main, test ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar APK con Buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        with:
+          command: buildozer android debug
+          buildozer_version: stable
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReservasUCT-apk
+          path: bin/*.apk
