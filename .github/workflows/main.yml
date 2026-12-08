@@ -1,4 +1,4 @@
-name: Compilar APK ReservasUCT
+name: Compilar APK Turtly
 
 on:
   push:
@@ -91,6 +91,6 @@ jobs:
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: ReservasUCT-apk
+          name: Turtly-apk
           path: bin/*.apk
           if-no-files-found: error
