@@ -7,10 +7,9 @@ from kivymd.uix.gridlayout import MDGridLayout
 from kivy.metrics import dp
 from datetime import datetime
 import calendar
-from kivy.utils import get_color_from_hex
 
 
-AZUL = get_color_from_hex("#01568e")
+from views.estilos import AZUL  # color principal de Turtly
 
 
 # --------------------------------------------------

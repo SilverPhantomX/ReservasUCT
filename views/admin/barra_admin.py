@@ -16,8 +16,8 @@ from models.reserva_model import HORAS  # 09:00 ... 21:00 (mismo listado que la 
 from services import agenda
 from services import agenda  # lógica de la semana (sin Kivy)
 
-AZUL = get_color_from_hex("#01568e")
-AZUL_CLARO = get_color_from_hex("#cfe3f2")
+from views.estilos import AZUL  # color principal de Turtly
+AZUL_CLARO = get_color_from_hex("#cdeee8")
 GUINDA = get_color_from_hex("#7B1D35")
 GRIS = get_color_from_hex("#f2f2f2")
 OCUPADO = get_color_from_hex("#f6dde3")
