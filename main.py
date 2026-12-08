@@ -19,7 +19,8 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from views.componentes import logo
 from views.estilos import AZUL, FONDO, LOGO
 
-Window.size = (400, 600)
+if platform in ("win", "linux", "macosx"):
+    Window.size = (400, 600)
 
 class MiApp(MDApp):
     def build(self):
