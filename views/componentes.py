@@ -3,23 +3,53 @@ Widgets reutilizables de la interfaz (solo presentación, sin lógica de negocio
 Así cada pantalla arma su vista con las mismas piezas y el estilo queda en un solo lugar.
 """
 from kivy.metrics import dp
+from kivy.uix.image import Image
+from kivy.uix.modalview import ModalView
+from kivymd.uix.anchorlayout import MDAnchorLayout
 from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText
+from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText, MDIconButton
 from kivymd.uix.dialog import MDDialog, MDDialogButtonContainer, MDDialogHeadlineText, MDDialogSupportingText
 from kivymd.uix.label import MDLabel, MDIcon
+from kivymd.uix.progressindicator import MDCircularProgressIndicator
+from kivymd.uix.textfield import MDTextField, MDTextFieldHintText, MDTextFieldLeadingIcon
 
-from views.estilos import AZUL, AZUL_SUAVE, BLANCO, GRIS_ICONO, GRIS_TEXTO, ALTO_BARRA
+from services.tareas import ejecutar_tarea
+from views.estilos import AZUL, AZUL_SUAVE, BLANCO, BORDE, GRIS_ICONO, GRIS_TEXTO, ALTO_BARRA, ANCHO_MAXIMO, LOGO, LOGO_BLANCO
 
 
 # ---------- estructura ----------
 
-def banner(texto):
-    """Barra superior azul con el título de la pantalla."""
-    barra = MDBoxLayout(size_hint_y=None, height=ALTO_BARRA, md_bg_color=AZUL)
-    barra.add_widget(MDLabel(text=texto, halign="center", bold=True,
-                             theme_text_color="Custom", text_color=BLANCO))
+def logo(tamano=64, fuente=LOGO):
+    return Image(source=fuente, size_hint=(None, None), size=(dp(tamano), dp(tamano)),
+                 pos_hint={"center_x": 0.5, "center_y": 0.5})
+
+
+def banner(texto, subtitulo="", accion=None):
+    """Barra superior con el logo, el título, un subtítulo opcional y, si se pasa
+    `accion`, un botón para recargar a la derecha."""
+    barra = MDBoxLayout(size_hint_y=None, height=ALTO_BARRA, md_bg_color=AZUL,
+                        padding=(dp(12), dp(8)), spacing=dp(12))
+    barra.add_widget(logo(40, LOGO_BLANCO))
+    textos = MDBoxLayout(orientation="vertical", adaptive_height=True, pos_hint={"center_y": 0.5})
+    textos.add_widget(MDLabel(text=texto, adaptive_height=True, bold=True, font_style="Title",
+                              role="large", theme_text_color="Custom", text_color=BLANCO))
+    if subtitulo:
+        textos.add_widget(MDLabel(text=subtitulo, adaptive_height=True, font_style="Body", role="small",
+                                  theme_text_color="Custom", text_color=(1, 1, 1, 0.75)))
+    barra.add_widget(textos)
+    if accion:
+        barra.add_widget(MDIconButton(icon="refresh", theme_icon_color="Custom", icon_color=BLANCO,
+                                      pos_hint={"center_y": 0.5}, on_release=lambda *args: accion()))
     return barra
 
+
+def ajustar_ancho(caja):
+    """Centra el contenido con un ancho máximo para que se vea bien en pantallas grandes."""
+    def ajustar(*args):
+        lado = max(dp(16), (caja.width - ANCHO_MAXIMO) / 2)
+        caja.padding = (lado, dp(20), lado, dp(20))
+    caja.bind(width=ajustar)
+    ajustar()
 
 
 def icono_grande(icono, tamano=70):
@@ -32,7 +62,7 @@ def tarjeta(*widgets, color=AZUL_SUAVE):
     """Recuadro con fondo suave y bordes redondeados. Es un MDBoxLayout (no un MDCard)
     para que no reaccione al hacer clic: solo muestra información."""
     card = MDBoxLayout(orientation="vertical", adaptive_height=True, padding=dp(16), spacing=dp(8),
-                       md_bg_color=color, radius=[dp(14)])
+                       md_bg_color=color, radius=[dp(14)], line_color=BORDE)
     for widget in widgets:
         card.add_widget(widget)
     return card
@@ -94,7 +124,26 @@ def indicador(icono, color, numero_label, texto):
     return columna
 
 
-# ---------- botones ----------
+# ---------- campos y botones ----------
+
+def campo_texto(hint, icono, password=False):
+    """Campo con contorno, ícono a la izquierda y el azul de la marca al enfocarlo."""
+    return MDTextField(MDTextFieldLeadingIcon(icon=icono),
+                       MDTextFieldHintText(text=hint),
+                       mode="outlined", password=password, multiline=False,
+                       theme_line_color="Custom", line_color_normal=BORDE, line_color_focus=AZUL)
+
+
+def boton_principal(texto, accion, icono=None):
+    """Botón azul relleno de ancho completo (acción principal de la pantalla)."""
+    partes = []
+    if icono:
+        partes.append(MDButtonIcon(icon=icono, theme_icon_color="Custom", icon_color=BLANCO))
+    partes.append(MDButtonText(text=texto, theme_text_color="Custom", text_color=BLANCO,
+                               pos_hint={"center_x": 0.5, "center_y": 0.5}))
+    return MDButton(*partes, style="filled", theme_bg_color="Custom", md_bg_color=AZUL,
+                    theme_width="Custom", size_hint_x=1, on_release=accion)
+
 
 def boton_contorno(texto, color, accion, icono=None):
     """Botón de ancho completo solo con borde (acción secundaria)."""
@@ -111,6 +160,33 @@ def boton_enlace(texto, accion):
     """Botón de solo texto, para enlaces como '¿No tienes cuenta? Regístrate'."""
     return MDButton(MDButtonText(text=texto, theme_text_color="Custom", text_color=AZUL),
                     style="text", pos_hint={"center_x": 0.5}, on_release=accion)
+
+
+# ---------- carga ----------
+
+def ejecutar_con_carga(tarea, al_completar, al_error, texto="Cargando..."):
+    """Igual que ejecutar_tarea, pero muestra una ventana de carga mientras espera al backend."""
+    ventana = ModalView(auto_dismiss=False, size_hint=(None, None), size=(dp(200), dp(130)),
+                        background="", background_color=(0, 0, 0, 0))
+    caja = MDBoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12),
+                       md_bg_color=BLANCO, radius=[dp(16)])
+    centro = MDAnchorLayout()
+    centro.add_widget(MDCircularProgressIndicator(size_hint=(None, None), size=(dp(40), dp(40)),
+                                                  color=AZUL))
+    caja.add_widget(centro)
+    caja.add_widget(MDLabel(text=texto, halign="center", adaptive_height=True))
+    ventana.add_widget(caja)
+    ventana.open()
+
+    def completar(resultado):
+        ventana.dismiss()
+        al_completar(resultado)
+
+    def fallar(mensaje):
+        ventana.dismiss()
+        al_error(mensaje)
+
+    ejecutar_tarea(tarea, completar, fallar)
 
 
 # ---------- diálogos ----------
@@ -133,7 +209,8 @@ def mostrar_dialogo(titulo, texto, botones=None):
 
     contenedor = MDDialogButtonContainer(spacing="8dp")
     for texto_boton, accion in botones:
-        contenedor.add_widget(MDButton(MDButtonText(text=texto_boton), style="text",
+        contenedor.add_widget(MDButton(MDButtonText(text=texto_boton, theme_text_color="Custom",
+                                                    text_color=AZUL), style="text",
                                        on_release=crear_al_presionar(accion)))
 
     dialogo = MDDialog(MDDialogHeadlineText(text=titulo),

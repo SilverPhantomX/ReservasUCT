@@ -103,20 +103,12 @@ class Sesion:
         
     def cerrar(self):
 
+        # self.post renueva el token si expiró. Aunque el servidor falle,
+        # la sesión se cierra igual en el dispositivo para no dejar al usuario atrapado.
         try:
-            if self.access_token:
-                respuesta = self.api.post(
-                    "/auth/logout",
-                    headers={
-                        "Authorization": f"Bearer {self.access_token}"
-                    }
-                )
-
-                if respuesta.status_code != 204:
-                    return ["No se pudo cerrar la sesión en el servidor."]
-
+            self.post("/auth/logout")
         except requests.exceptions.RequestException:
-            return ["No se pudo conectar con el servidor."]
+            pass
 
         self.usuario = None
         self.access_token = None

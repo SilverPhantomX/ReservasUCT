@@ -18,8 +18,8 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
-AZUL = get_color_from_hex("#01568e")
-AZUL_CLARO = get_color_from_hex("#cfe3f2")
+from views.estilos import AZUL  # color principal de Turtly
+AZUL_CLARO = get_color_from_hex("#cdeee8")
 GUINDA = get_color_from_hex("#7B1D35")
 GRIS = get_color_from_hex("#f2f2f2")
 GRIS_BORDE = get_color_from_hex("#e0e0e0")

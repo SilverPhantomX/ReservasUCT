@@ -15,7 +15,7 @@ from kivy.utils import get_color_from_hex
 
 from views.componentes import mostrar_dialogo
 
-AZUL = get_color_from_hex("#01568e")
+from views.estilos import AZUL  # color principal de Turtly
 GUINDA = get_color_from_hex("#7B1D35")
 
 class FormularioScreen(MDScreen):
