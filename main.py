@@ -16,17 +16,25 @@ from views.reserva_view import ReservaScreen
 from views.perfil_view import PerfilView
 from views.barra_navegacion import BarraNavegacion
 from kivymd.uix.boxlayout import MDBoxLayout
+from views.componentes import logo
+from views.estilos import AZUL, FONDO, LOGO
 
 Window.size = (400, 600)
 
 class MiApp(MDApp):
     def build(self):
         self.title = 'Turtly'
-        Window.clearcolor = (1, 1, 1, 1)
+        self.icon = LOGO
+        self.theme_cls.primary_palette = "Lightseagreen"   # diálogos y campos con el tono de Turtly
+        Window.clearcolor = FONDO
         self.sesion = Sesion()
         sm = MDScreenManager(transition=NoTransition())
         carga = MDScreen(name='carga')
-        carga.add_widget(MDLabel(text='Cargando Turtly...', halign='center', theme_text_color='Custom', text_color=(0, 0, 0, 1)))
+        columna = MDBoxLayout(orientation='vertical', adaptive_height=True, pos_hint={'center_y': 0.5})
+        columna.add_widget(logo(120))
+        columna.add_widget(MDLabel(text='Cargando Turtly...', halign='center', adaptive_height=True,
+                                   theme_text_color='Custom', text_color=AZUL))
+        carga.add_widget(columna)
         sm.add_widget(carga)
         sm.add_widget(LoginScreen(name='login'))
         sm.add_widget(RegistroScreen(name='registro'))

@@ -4,7 +4,7 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText
 from kivymd.uix.label import MDLabel
 
-AZUL = get_color_from_hex("#01568e")
+from views.estilos import AZUL  # color principal de Turtly
 BLANCO = (1, 1, 1, 1)
 ACTIVO = (1, 1, 1, 0.20)  # fondo translúcido del ítem seleccionado
 

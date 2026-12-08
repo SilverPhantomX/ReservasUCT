@@ -1,30 +1,36 @@
 from kivy.metrics import dp
-from kivymd.uix.anchorlayout import MDAnchorLayout
+from kivy.uix.behaviors import ButtonBehavior
 from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText
-from views.estilos import AZUL
+from kivymd.uix.label import MDLabel, MDIcon
+from views.estilos import AZUL, BLANCO, BORDE, GRIS_TEXTO
 
 PESTANA_DE = {'inicio': 'inicio', 'calendario': 'calendario',
               'formulario': 'calendario', 'reservas': 'reservas', 'perfil': 'perfil'}
 
 
+class Pestana(ButtonBehavior, MDBoxLayout):
+    """Botón de la barra: ícono arriba y texto pequeño abajo, para que quepa en pantallas angostas."""
+    pass
+
+
 class BarraNavegacion(MDBoxLayout):
     def __init__(self, screen_manager, **kwargs):
-        super().__init__(size_hint_y=None, height=0, md_bg_color=AZUL, **kwargs)
+        super().__init__(size_hint_y=None, height=0, md_bg_color=BLANCO,
+                         line_color=BORDE, **kwargs)
         self.sm = screen_manager
         self.items = {}
         for icono, texto, destino in (
             ('home', 'Inicio', 'inicio'), ('calendar', 'Calendario', 'calendario'),
             ('ticket-outline', 'Reservas', 'reservas'), ('account', 'Perfil', 'perfil')
         ):
-            ico = MDButtonIcon(icon=icono, theme_icon_color='Custom', icon_color=(1, 1, 1, 1))
-            lbl = MDButtonText(text=texto, theme_text_color='Custom')
-            boton = MDButton(ico, lbl, style='text', theme_width='Custom',
-                             size_hint_x=1,
-                             on_release=lambda _, d=destino: self.navegar(d))
-            zona = MDAnchorLayout(size_hint_x=1, anchor_x='center', anchor_y='center')
-            zona.add_widget(boton)
-            self.add_widget(zona)
+            ico = MDIcon(icon=icono, theme_text_color='Custom', pos_hint={'center_x': 0.5})
+            lbl = MDLabel(text=texto, halign='center', adaptive_height=True,
+                          font_style='Label', role='small', theme_text_color='Custom')
+            pestana = Pestana(orientation='vertical', padding=(0, dp(10), 0, dp(8)), spacing=dp(2),
+                              on_release=lambda _, d=destino: self.navegar(d))
+            pestana.add_widget(ico)
+            pestana.add_widget(lbl)
+            self.add_widget(pestana)
             self.items[destino] = ico, lbl
         self.sm.bind(current=self.marcar)
         self.marcar()
@@ -38,7 +44,9 @@ class BarraNavegacion(MDBoxLayout):
         visible = activa is not None
         self.opacity = int(visible)
         self.disabled = not visible
-        self.height = dp(70) if visible else 0
+        self.height = dp(64) if visible else 0
+        # La pestaña activa queda en el color principal y en negrita; las demás en gris.
         for destino, (ico, lbl) in self.items.items():
-            color = (1, 1, 1, 1 if destino == activa else 0.65)
-            ico.icon_color = lbl.text_color = color
+            color = AZUL if destino == activa else GRIS_TEXTO
+            ico.text_color = lbl.text_color = color
+            lbl.bold = destino == activa
