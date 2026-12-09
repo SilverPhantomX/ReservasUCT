@@ -12,6 +12,7 @@ from kivymd.uix.dialog import MDDialog, MDDialogButtonContainer, MDDialogHeadlin
 from kivymd.uix.label import MDLabel, MDIcon
 from kivymd.uix.progressindicator import MDCircularProgressIndicator
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText, MDTextFieldLeadingIcon
+from kivy.utils import platform
 
 from services.tareas import ejecutar_tarea
 from views.estilos import AZUL, AZUL_SUAVE, BLANCO, BORDE, GRIS_ICONO, GRIS_TEXTO, ALTO_BARRA, ANCHO_MAXIMO, LOGO, LOGO_BLANCO
@@ -135,31 +136,83 @@ def campo_texto(hint, icono, password=False):
 
 
 def boton_principal(texto, accion, icono=None):
-    """Botón azul relleno de ancho completo (acción principal de la pantalla)."""
     partes = []
+
     if icono:
-        partes.append(MDButtonIcon(icon=icono, theme_icon_color="Custom", icon_color=BLANCO))
-    partes.append(MDButtonText(text=texto, theme_text_color="Custom", text_color=BLANCO,
-                               pos_hint={"center_x": 0.5, "center_y": 0.5}))
-    return MDButton(*partes, style="filled", theme_bg_color="Custom", md_bg_color=AZUL,
-                    theme_width="Custom", size_hint_x=1, on_release=accion)
+        partes.append(
+            MDButtonIcon(
+                icon=icono,
+                theme_icon_color="Custom",
+                icon_color=BLANCO
+            )
+        )
+
+    partes.append(
+        MDButtonText(
+            text=texto,
+            theme_text_color="Custom",
+            text_color=BLANCO,
+            pos_hint={"center_x": 0.5, "center_y": 0.5}
+        )
+    )
+
+    return MDButton(
+        *partes,
+        style="filled",
+        theme_bg_color="Custom",
+        md_bg_color=AZUL,
+        theme_width="Custom",
+        size_hint_x=1,
+        ripple_effect=(platform != "android"),
+        on_release=accion
+    )
 
 
 def boton_contorno(texto, color, accion, icono=None):
-    """Botón de ancho completo solo con borde (acción secundaria)."""
     partes = []
+
     if icono:
-        partes.append(MDButtonIcon(icon=icono, theme_icon_color="Custom", icon_color=color))
-    partes.append(MDButtonText(text=texto, theme_text_color="Custom", text_color=color,
-                               pos_hint={"center_x": 0.5, "center_y": 0.5}))
-    return MDButton(*partes, style="outlined", theme_width="Custom", size_hint_x=1,
-                    theme_line_color="Custom", line_color=color, on_release=accion)
+        partes.append(
+            MDButtonIcon(
+                icon=icono,
+                theme_icon_color="Custom",
+                icon_color=color
+            )
+        )
+
+    partes.append(
+        MDButtonText(
+            text=texto,
+            theme_text_color="Custom",
+            text_color=color,
+            pos_hint={"center_x": 0.5, "center_y": 0.5}
+        )
+    )
+
+    return MDButton(
+        *partes,
+        style="outlined",
+        theme_width="Custom",
+        size_hint_x=1,
+        theme_line_color="Custom",
+        line_color=color,
+        ripple_effect=(platform != "android"),
+        on_release=accion
+    )
 
 
 def boton_enlace(texto, accion):
-    """Botón de solo texto, para enlaces como '¿No tienes cuenta? Regístrate'."""
-    return MDButton(MDButtonText(text=texto, theme_text_color="Custom", text_color=AZUL),
-                    style="text", pos_hint={"center_x": 0.5}, on_release=accion)
+    return MDButton(
+        MDButtonText(
+            text=texto,
+            theme_text_color="Custom",
+            text_color=AZUL
+        ),
+        style="text",
+        pos_hint={"center_x": 0.5},
+        ripple_effect=(platform != "android"),
+        on_release=accion
+    )
 
 
 # ---------- carga ----------
