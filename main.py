@@ -17,6 +17,7 @@ from views.perfil_view import PerfilView
 from views.barra_navegacion import BarraNavegacion
 from kivymd.uix.boxlayout import MDBoxLayout
 from views.componentes import logo
+from kivy.utils import platform
 from views.estilos import AZUL, FONDO, LOGO
 
 if platform in ("win", "linux", "macosx"):
