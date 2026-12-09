@@ -4,28 +4,77 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
-
+from kivy.uix.anchorlayout import AnchorLayout
 from views.componentes import (logo, tarjeta, campo_texto, boton_principal, boton_enlace,
                                ajustar_ancho, ejecutar_con_carga, mostrar_dialogo)
 from views.estilos import AZUL, BLANCO, FONDO, GRIS_TEXTO
 
 
 def formulario_acceso(titulo, widgets):
-    """Pantalla común del login y del registro: logo arriba y el formulario en una tarjeta."""
-    contenido = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(16))
+
+    contenido = MDBoxLayout(
+        orientation="vertical",
+        adaptive_height=True,
+        spacing=dp(16)
+    )
+
     ajustar_ancho(contenido)
 
     contenido.add_widget(logo(96))
-    contenido.add_widget(MDLabel(text="Turtly", halign="center", adaptive_height=True, bold=True,
-                                 font_style="Headline", role="medium",
-                                 theme_text_color="Custom", text_color=AZUL))
-    caja = tarjeta(MDLabel(text=titulo, adaptive_height=True, bold=True, font_style="Title", role="large"),
-                   *widgets, color=BLANCO)
+
+    contenido.add_widget(
+        MDLabel(
+            text="Turtly",
+            halign="center",
+            adaptive_height=True,
+            bold=True,
+            font_style="Headline",
+            role="medium",
+            theme_text_color="Custom",
+            text_color=AZUL
+        )
+    )
+
+    caja = tarjeta(
+        MDLabel(
+            text=titulo,
+            adaptive_height=True,
+            bold=True,
+            font_style="Title",
+            role="large"
+        ),
+        *widgets,
+        color=BLANCO
+    )
+
     caja.spacing = dp(14)
     contenido.add_widget(caja)
 
-    scroll = MDScrollView()
-    scroll.add_widget(contenido)
+    scroll = MDScrollView(
+        do_scroll_x=False,
+        do_scroll_y=True
+    )
+
+    centro = AnchorLayout(
+        anchor_x="center",
+        anchor_y="center",
+        size_hint=(1, None)
+    )
+
+    centro.add_widget(contenido)
+    scroll.add_widget(centro)
+
+    def actualizar_altura(*args):
+        centro.height = max(
+            scroll.height,
+            contenido.height
+        )
+
+    scroll.bind(height=actualizar_altura)
+    contenido.bind(height=actualizar_altura)
+
+    actualizar_altura()
+
     return scroll
 
 
