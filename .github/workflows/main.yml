@@ -2,7 +2,7 @@ name: Compilar APK Turtly
 
 on:
   push:
-    branches: [test]
+    branches: [test, android-test]
   workflow_dispatch:
 
 jobs:

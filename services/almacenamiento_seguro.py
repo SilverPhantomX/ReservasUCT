@@ -1,28 +1,35 @@
-import keyring
-
+from kivy.utils import platform
 
 SERVICIO = "TurtlyUsuario"
 CLAVE = "refresh_token"
 
+_token_memoria = None
+
+if platform != "android":
+    import keyring
+
 
 def guardar_token(token):
-    keyring.set_password(
-        SERVICIO,
-        CLAVE,
-        token
-    )
+    global _token_memoria
+
+    if platform == "android":
+        _token_memoria = token
+    else:
+        keyring.set_password(SERVICIO, CLAVE, token)
 
 
 def recuperar_token():
-    return keyring.get_password(
-        SERVICIO,
-        CLAVE
-    )
+    if platform == "android":
+        return _token_memoria
+
+    return keyring.get_password(SERVICIO, CLAVE)
 
 
 def eliminar_token():
-    if recuperar_token() is not None:
-        keyring.delete_password(
-            SERVICIO,
-            CLAVE
-        )
+    global _token_memoria
+
+    if platform == "android":
+        _token_memoria = None
+    else:
+        if recuperar_token() is not None:
+            keyring.delete_password(SERVICIO, CLAVE)
