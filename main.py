@@ -10,8 +10,10 @@ from services.tareas import ejecutar_tarea
 from views.login import LoginScreen
 from views.registro import RegistroScreen
 from views.inicio import InicioScreen
+from views.detalle_establecimiento import DetalleEstablecimientoScreen
 from views.calendario import Calendario
 from views.formulario import FormularioScreen
+from views.confirmacion_reserva import ConfirmacionReservaScreen
 from views.reserva_view import ReservaScreen
 from views.perfil_view import PerfilView
 from views.barra_navegacion import BarraNavegacion
@@ -41,8 +43,10 @@ class MiApp(MDApp):
         sm.add_widget(LoginScreen(name='login'))
         sm.add_widget(RegistroScreen(name='registro'))
         sm.add_widget(InicioScreen(name='inicio'))
+        sm.add_widget(DetalleEstablecimientoScreen(name='detalle_establecimiento'))
         sm.add_widget(Calendario(name='calendario'))
         sm.add_widget(FormularioScreen(name='formulario'))
+        sm.add_widget(ConfirmacionReservaScreen(name='confirmacion_reserva'))
         sm.add_widget(ReservaScreen(name='reservas'))
         sm.add_widget(PerfilView(name='perfil'))
         sm.current = 'carga'
