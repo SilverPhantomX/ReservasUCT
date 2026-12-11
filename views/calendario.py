@@ -1,201 +1,436 @@
-from kivymd.uix.screen import MDScreen
-from kivymd.uix.boxlayout import MDBoxLayout
-from kivymd.uix.label import MDLabel
-from kivymd.uix.scrollview import MDScrollView
-from kivymd.uix.button import MDButton, MDButtonText, MDButtonIcon
-from kivymd.uix.gridlayout import MDGridLayout
-from kivy.metrics import dp
-from datetime import datetime
 import calendar
+from datetime import datetime, timedelta
+
+from kivy.metrics import dp
+from kivymd.uix.boxlayout import MDBoxLayout
+from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText, MDIconButton
+from kivymd.uix.gridlayout import MDGridLayout
+from kivymd.uix.label import MDLabel
+from kivymd.uix.screen import MDScreen
+from kivymd.uix.scrollview import MDScrollView
+
+from services.reserva_service import (
+    fecha_hoy_zona,
+    formatear_fecha_legible,
+    formatear_hora_iso,
+    obtener_disponibilidad,
+)
+from views.componentes import (
+    ajustar_ancho,
+    boton_contorno,
+    ejecutar_con_carga,
+    estado_vacio,
+    tarjeta,
+)
+from views.estilos import ALTO_BARRA, AZUL, AZUL_SUAVE, BLANCO, FONDO, GRIS_TEXTO
 
 
-from views.estilos import AZUL  # color principal de Turtly
+MESES = [
+    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+]
 
-
-# --------------------------------------------------
-# Pantalla de Calendario
-# --------------------------------------------------
 
 class Calendario(MDScreen):
     def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-                
-        principal = MDBoxLayout(orientation="vertical") #layout de la app
-        
-        #banner de la app
-        banner = MDBoxLayout(size_hint_y=None, height=dp(70), md_bg_color= AZUL)
-        #titulo del banner Nombre, aliniacion, color y agregacion al banner
-        titulo = MDLabel(text="Calendario", halign="center", bold=True, theme_text_color="Custom", text_color=(1, 1, 1, 1))
-        banner.add_widget(titulo)
-        
-        # Barra para seleccionar el mes del calendario seleccionar_fecha() 
-        # Guardamos el mes y año actuales
-        hoy = datetime.now()
+        super().__init__(theme_bg_color="Custom", md_bg_color=FONDO, **kwargs)
 
-        self.mes_actual = hoy.month #Mes actual
-        self.anio_actual = hoy.year #Año actual
-        
-        #barra de selecion de mes
-        selector_mes = MDBoxLayout(size_hint_y=None, height=dp(55), padding=dp(10))
+        hoy = datetime.now().date()
+        self.mes_actual = hoy.month
+        self.anio_actual = hoy.year
 
-        # Flecha para ir al mes anterior, color, icono, estilo y tamaño
+        self.establecimiento = None
+        self.servicio = None
+        self.reglas = None
+        self.cantidad_personas = 1
+        self.recurso = None
+        self.fecha_seleccionada = None
+        self.disponibilidad_actual = None
+        self.cargando = False
+        self._version = 0
+
+        principal = MDBoxLayout(orientation="vertical")
+
+        # Barra superior
+        barra = MDBoxLayout(
+            size_hint_y=None,
+            height=ALTO_BARRA,
+            md_bg_color=AZUL,
+            padding=(dp(8), dp(8)),
+            spacing=dp(8),
+        )
+        self.btn_volver = MDIconButton(
+            icon="arrow-left",
+            theme_icon_color="Custom",
+            icon_color=BLANCO,
+            pos_hint={"center_y": 0.5},
+            on_release=self.volver_atras,
+        )
+        barra.add_widget(self.btn_volver)
+        textos = MDBoxLayout(orientation="vertical", adaptive_height=True, pos_hint={"center_y": 0.5})
+        textos.add_widget(
+            MDLabel(
+                text="Disponibilidad",
+                adaptive_height=True,
+                bold=True,
+                font_style="Title",
+                role="medium",
+                theme_text_color="Custom",
+                text_color=BLANCO,
+            )
+        )
+        self.lbl_contexto = MDLabel(
+            text="Selecciona una fecha",
+            adaptive_height=True,
+            font_style="Body",
+            role="small",
+            theme_text_color="Custom",
+            text_color=(1, 1, 1, 0.8),
+            shorten=True,
+            shorten_from="right",
+        )
+        textos.add_widget(self.lbl_contexto)
+        barra.add_widget(textos)
+        principal.add_widget(barra)
+
+        scroll = MDScrollView()
+        self.contenido = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
+        ajustar_ancho(self.contenido)
+
+        # Bloque cuando aún no hay establecimiento/servicio seleccionado
+        self.caja_sin_contexto = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
+
+        # Bloque calendario + horarios
+        self.caja_calendario = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
+
+        selector_mes = MDBoxLayout(size_hint_y=None, height=dp(50), padding=(dp(4), 0))
         btn_mes_anterior = MDButton(
             MDButtonIcon(icon="chevron-left", theme_text_color="Custom", text_color=AZUL),
             style="text",
-            size_hint=(None, None))
-
-        #label del nombre del mes actual
-        self.lbl_mes = MDLabel(text="", halign="center", bold=True, theme_text_color="Custom", text_color=AZUL)
-
-        # Flecha para ir al mes siguiente, color, icono, estilo y tamaño
+            size_hint=(None, None),
+            on_release=self.mes_anterior,
+        )
+        self.lbl_mes = MDLabel(
+            text="",
+            halign="center",
+            bold=True,
+            theme_text_color="Custom",
+            text_color=AZUL,
+        )
         btn_mes_siguiente = MDButton(
             MDButtonIcon(icon="chevron-right", theme_text_color="Custom", text_color=AZUL),
             style="text",
-            size_hint=(None, None))
-        
-        # Al presionar las flechas cambiamos de mes
-        btn_mes_anterior.bind(on_release=self.mes_anterior)
-        btn_mes_siguiente.bind(on_release=self.mes_siguiente)
-
-        # Agregamos los elementos a la barra
+            size_hint=(None, None),
+            on_release=self.mes_siguiente,
+        )
         selector_mes.add_widget(btn_mes_anterior)
         selector_mes.add_widget(self.lbl_mes)
         selector_mes.add_widget(btn_mes_siguiente)
-        
-        
-        # Zona que permitirá desplazamiento vertical
-        scroll = MDScrollView()
 
-        # Contenedor donde irá el formulario
-        contenido = MDBoxLayout(orientation="vertical", adaptive_height=True)
+        self.calendario = MDGridLayout(cols=7, adaptive_height=True, spacing=dp(2), padding=dp(4))
+        self.tarjeta_mes = tarjeta(selector_mes, self.calendario, color=BLANCO)
+        self.caja_calendario.add_widget(self.tarjeta_mes)
 
-        # Cuadrícula de 7 columnas, una para cada día de la semana
-        self.calendario = MDGridLayout(cols=7, adaptive_height=True, spacing=dp(2), padding=dp(5))
+        self.lbl_horarios_titulo = MDLabel(
+            text="Horarios disponibles",
+            bold=True,
+            adaptive_height=True,
+            font_style="Title",
+            role="small",
+        )
+        self.caja_calendario.add_widget(self.lbl_horarios_titulo)
 
-        # Agregamos el calendario al contenido principal
-        contenido.add_widget(self.calendario)
+        self.lista_horarios = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8))
+        self.caja_calendario.add_widget(self.lista_horarios)
 
-        # Metemos el contenido dentro del scroll
-        scroll.add_widget(contenido)
-
-
-        #PINTAMOS LA PANTALLA CALENDARIO
-
-        principal.add_widget(banner)
-        principal.add_widget(MDLabel(text="Vista provisional: no representa disponibilidad real.", halign="center", adaptive_height=True))
-        principal.add_widget(selector_mes)
+        scroll.add_widget(self.contenido)
         principal.add_widget(scroll)
-        
         self.add_widget(principal)
-        self.actualizar_mes()
-        
-    # Cambiar al mes anterior
-    def mes_anterior(self, *args):
-        #se le resta 1 al mes actual
-        self.mes_actual -= 1
 
-        # si el numero del mes actual es 0 se cambia a 12 y se le resta 1 al año actual
+        self._renderizar_vista()
+
+    def configurar_contexto(
+        self,
+        establecimiento,
+        servicio,
+        reglas,
+        cantidad_personas=1,
+        recurso=None,
+        fecha_seleccionada=None,
+    ):
+        """Configura el establecimiento, servicio y reglas antes de mostrar el calendario."""
+        self.establecimiento = establecimiento
+        self.servicio = servicio
+        self.reglas = reglas or {}
+        self.cantidad_personas = cantidad_personas or 1
+        self.recurso = recurso
+        self.fecha_seleccionada = fecha_seleccionada
+        self.disponibilidad_actual = None
+        self._version += 1
+
+        hoy = self._fecha_minima()
+        referencia = fecha_seleccionada or hoy
+        self.mes_actual = referencia.month
+        self.anio_actual = referencia.year
+
+        nombre_est = (establecimiento or {}).get("nombre", "")
+        nombre_srv = (servicio or {}).get("nombre", "")
+        self.lbl_contexto.text = " · ".join(filter(None, (nombre_est, nombre_srv))) or "Selecciona una fecha"
+
+        self._renderizar_vista()
+        if self.fecha_seleccionada is not None:
+            self.consultar_horarios_fecha(self.fecha_seleccionada)
+
+    def on_enter(self, *args):
+        self._renderizar_vista()
+
+    def _tiene_contexto(self):
+        return self.establecimiento is not None and self.servicio is not None
+
+    def _fecha_minima(self):
+        zona = (self.establecimiento or {}).get("zona_horaria")
+        return fecha_hoy_zona(zona)
+
+    def _fecha_maxima(self):
+        dias = (self.reglas or {}).get("anticipacion_maxima_dias", 30)
+        return self._fecha_minima() + timedelta(days=dias)
+
+    def _renderizar_vista(self):
+        self.contenido.clear_widgets()
+        if not self._tiene_contexto():
+            self.btn_volver.opacity = 0
+            self.btn_volver.disabled = True
+            self.lbl_contexto.text = "Elige un establecimiento en Inicio"
+            self.caja_sin_contexto.clear_widgets()
+            self.caja_sin_contexto.add_widget(
+                estado_vacio(
+                    "calendar-search",
+                    "Sin establecimiento seleccionado",
+                    "Primero elige un establecimiento y un servicio en Inicio para consultar fechas y horarios reales.",
+                )
+            )
+            self.caja_sin_contexto.add_widget(
+                boton_contorno("IR A INICIO", AZUL, lambda *_: setattr(self.manager, "current", "inicio"))
+            )
+            self.contenido.add_widget(self.caja_sin_contexto)
+            return
+
+        self.btn_volver.opacity = 1
+        self.btn_volver.disabled = False
+        self.contenido.add_widget(self.caja_calendario)
+        self.actualizar_mes()
+        if self.fecha_seleccionada is None:
+            self.lista_horarios.clear_widgets()
+            self.lista_horarios.add_widget(
+                tarjeta(
+                    MDLabel(
+                        text="Toca un día habilitado del calendario para consultar los horarios disponibles.",
+                        adaptive_height=True,
+                        theme_text_color="Custom",
+                        text_color=GRIS_TEXTO,
+                    ),
+                    color=AZUL_SUAVE,
+                )
+            )
+
+    def mes_anterior(self, *args):
+        self.mes_actual -= 1
         if self.mes_actual == 0:
             self.mes_actual = 12
             self.anio_actual -= 1
-
         self.actualizar_mes()
 
-    # Cambiar al mes siguiente
     def mes_siguiente(self, *args):
-        #se le suma 1 al mes actual
         self.mes_actual += 1
-
-        # si el numero del mes actual es 13 se cambia a 1 y se le suma 1 al año actual
         if self.mes_actual == 13:
             self.mes_actual = 1
             self.anio_actual += 1
-
         self.actualizar_mes()
 
-    # Actualizar el texto del mes
     def actualizar_mes(self):
-        meses = [
-            "Enero",
-            "Febrero",
-            "Marzo",
-            "Abril",
-            "Mayo",
-            "Junio",
-            "Julio",
-            "Agosto",
-            "Septiembre",
-            "Octubre",
-            "Noviembre",
-            "Diciembre"
-        ]
-        #aqui se maneja los meses y se agrega el año actual
-        self.lbl_mes.text = f"{meses[self.mes_actual - 1]} {self.anio_actual}"
+        self.lbl_mes.text = f"{MESES[self.mes_actual - 1]} {self.anio_actual}"
         self.actualizar_calendario()
 
-    # Dibujar el calendario
     def actualizar_calendario(self):
-
-        # Eliminamos los elementos del mes anterior
         self.calendario.clear_widgets()
-
-        # Nombres de los días de la semana print
-        dias_semana = [
-            "Lun",
-            "Mar",
-            "Mié",
-            "Jue",
-            "Vie",
-            "Sáb",
-            "Dom"]
-        #variable del dia de hoy para que no se puedan elegir dias anteriores
-        hoy = datetime.now().date()
-
-        # Se recorren y se agregan los nombres de los días
+        dias_semana = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
         for dia_semana in dias_semana:
-            etiqueta = MDLabel(text=dia_semana, halign="center", bold=True, size_hint_y=None, height=dp(40))#etiqueta de los dias
-            self.calendario.add_widget(etiqueta)    #se agrega la etiqueta
+            self.calendario.add_widget(
+                MDLabel(
+                    text=dia_semana,
+                    halign="center",
+                    bold=True,
+                    size_hint_y=None,
+                    height=dp(36),
+                    theme_text_color="Custom",
+                    text_color=GRIS_TEXTO,
+                )
+            )
 
-        # Obtenemos las semanas del mes actual
+        fecha_min = self._fecha_minima()
+        fecha_max = self._fecha_maxima()
         semanas = calendar.monthcalendar(self.anio_actual, self.mes_actual)
 
-        # Recorremos cada semana
         for semana in semanas:
-            # Recorremos los 7 días de cada semana
             for dia in semana:
-                # Si vale 0, ese espacio no pertenece al mes actual calendar.monthcalendar() usa 0 para rellenar espacios vacíos.
                 if dia == 0:
-                    espacio = MDLabel(text="", size_hint_y=None, height=dp(45))#se deja vacio porque no pertenece al mes
-                    self.calendario.add_widget(espacio)#se deja vacio porque no pertenece al mes
-                #en cambio si el dia existe se crea la fecha completa    
-                else:   
-                    fecha_dia = datetime(self.anio_actual, self.mes_actual, dia).date()
-                    
-                    # Creamos un botón para cada día real
-                    boton_dia = MDButton(MDButtonText(text=str(dia)), style="text", 
-                        theme_width="Custom", size_hint_x = 1, size_hint_y=None, height=dp(45),
-                        disabled=fecha_dia < hoy or fecha_dia.weekday() >= 5)#se desahibila si es dia de fin de semana o antes de la fecha hoy
-                    
-                    #Guardamos el número de ese día al presionarlo
-                    boton_dia.bind(on_release=lambda boton, d=dia: self.seleccionar_fecha(d))
-                    self.calendario.add_widget(boton_dia)
+                    self.calendario.add_widget(MDLabel(text="", size_hint_y=None, height=dp(42)))
+                    continue
 
-    def seleccionar_fecha(self, dia):
-        # Guardamos la fecha seleccionada
-        self.dia_seleccionado = dia
-        self.mes_seleccionado = self.mes_actual
-        self.anio_seleccionado = self.anio_actual
-        # La mostramos en consola por ahora self.calendario
-        fecha= (
-            f"{self.dia_seleccionado:02d}/"
-            f"{self.mes_seleccionado:02d}/"
-            f"{self.anio_seleccionado}"
+                fecha_dia = datetime(self.anio_actual, self.mes_actual, dia).date()
+                deshabilitado = fecha_dia < fecha_min or fecha_dia > fecha_max
+                seleccionado = self.fecha_seleccionada == fecha_dia
+
+                if seleccionado and not deshabilitado:
+                    texto_btn = MDButtonText(
+                        text=str(dia),
+                        theme_text_color="Custom",
+                        text_color=BLANCO,
+                    )
+                    boton_dia = MDButton(
+                        texto_btn,
+                        style="filled",
+                        theme_bg_color="Custom",
+                        md_bg_color=AZUL,
+                        theme_width="Custom",
+                        size_hint_x=1,
+                        size_hint_y=None,
+                        height=dp(42),
+                    )
+                else:
+                    texto_btn = MDButtonText(
+                        text=str(dia),
+                        theme_text_color="Custom",
+                        text_color=AZUL if fecha_dia == fecha_min and not deshabilitado else (0.15, 0.15, 0.15, 1),
+                    )
+                    boton_dia = MDButton(
+                        texto_btn,
+                        style="text",
+                        theme_width="Custom",
+                        size_hint_x=1,
+                        size_hint_y=None,
+                        height=dp(42),
+                        disabled=deshabilitado,
+                    )
+
+                boton_dia.bind(on_release=lambda _btn, f=fecha_dia: self.seleccionar_fecha(f))
+                self.calendario.add_widget(boton_dia)
+
+    def seleccionar_fecha(self, fecha_dia):
+        self.fecha_seleccionada = fecha_dia
+        self.actualizar_calendario()
+        self.consultar_horarios_fecha(fecha_dia)
+
+    def consultar_horarios_fecha(self, fecha_dia):
+        if not self._tiene_contexto():
+            return
+        self._version += 1
+        version = self._version
+        self.cargando = True
+        self.lbl_horarios_titulo.text = f"Horarios para el {formatear_fecha_legible(fecha_dia)}"
+        self.lista_horarios.clear_widgets()
+        self.lista_horarios.add_widget(
+            MDLabel(
+                text="Consultando disponibilidad...",
+                adaptive_height=True,
+                theme_text_color="Custom",
+                text_color=GRIS_TEXTO,
+            )
         )
-        
-        # Buscamos la pantalla del formulario
+
+        id_establecimiento = self.establecimiento["id_establecimiento"]
+        id_servicio = self.servicio["id_servicio"]
+        id_recurso = self.recurso.get("id_recurso") if self.recurso else None
+        cantidad = self.cantidad_personas
+
+        ejecutar_con_carga(
+            lambda: obtener_disponibilidad(
+                id_establecimiento,
+                id_servicio,
+                fecha_dia.isoformat(),
+                cantidad,
+                id_recurso,
+            ),
+            lambda resultado: self._al_cargar_disponibilidad(version, fecha_dia, resultado),
+            lambda mensaje: self._al_error_disponibilidad(version, mensaje),
+            "Consultando horarios...",
+        )
+
+    def _al_cargar_disponibilidad(self, version, fecha_dia, resultado):
+        if version != self._version:
+            return
+        self.cargando = False
+        errores, datos = resultado
+        self.lista_horarios.clear_widgets()
+
+        if errores:
+            self.disponibilidad_actual = None
+            self.lista_horarios.add_widget(
+                tarjeta(
+                    MDLabel(
+                        text="\n".join(errores),
+                        adaptive_height=True,
+                        theme_text_color="Custom",
+                        text_color=GRIS_TEXTO,
+                    ),
+                    color=BLANCO,
+                )
+            )
+            return
+
+        self.disponibilidad_actual = datos
+        horarios = (datos or {}).get("horarios") or []
+        zona = (datos or {}).get("zona_horaria") or (self.establecimiento or {}).get("zona_horaria")
+        modo = (datos or {}).get("modo_asignacion") or (self.reglas or {}).get("modo_asignacion", "manual")
+
+        if not horarios:
+            self.lista_horarios.add_widget(
+                tarjeta(
+                    MDLabel(
+                        text="No hay horarios disponibles para esta fecha. Prueba con otro día.",
+                        adaptive_height=True,
+                        theme_text_color="Custom",
+                        text_color=GRIS_TEXTO,
+                    ),
+                    color=BLANCO,
+                )
+            )
+            return
+
+        for horario in horarios:
+            inicio = formatear_hora_iso(horario["fecha_inicio"], zona)
+            termino = formatear_hora_iso(horario["fecha_termino"], zona)
+            cupos = horario.get("cantidad_recursos_disponibles", 0)
+            etiqueta = f"{inicio} - {termino}"
+            if modo == "automatica":
+                etiqueta += f"  ({cupos} disponible{'s' if cupos != 1 else ''})"
+            boton = boton_contorno(
+                etiqueta,
+                AZUL,
+                lambda *_, h=horario: self._elegir_horario(fecha_dia, datos, h),
+                icono="clock-outline",
+            )
+            self.lista_horarios.add_widget(boton)
+
+    def _al_error_disponibilidad(self, version, mensaje):
+        if version != self._version:
+            return
+        self.cargando = False
+        self.lista_horarios.clear_widgets()
+        self.lista_horarios.add_widget(
+            tarjeta(
+                MDLabel(text=mensaje, adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO),
+                color=BLANCO,
+            )
+        )
+
+    def _elegir_horario(self, fecha_dia, datos_disponibilidad, horario):
         formulario = self.manager.get_screen("formulario")
-        
-        # Le pasamos la fecha seleccionada
-        formulario.recibir_fecha(fecha)
-        
-        self.manager.current = "formulario" 
+        formulario.recibir_disponibilidad(fecha_dia, datos_disponibilidad, horario)
+        self.manager.current = "formulario"
+
+    def volver_atras(self, *args):
+        if self._tiene_contexto():
+            self.manager.current = "formulario"
+        else:
+            self.manager.current = "inicio"

@@ -4,8 +4,9 @@ from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel, MDIcon
 from views.estilos import AZUL, BLANCO, BORDE, GRIS_TEXTO
 
-PESTANA_DE = {'inicio': 'inicio', 'calendario': 'calendario',
-              'formulario': 'calendario', 'reservas': 'reservas', 'perfil': 'perfil'}
+PESTANA_DE = {'inicio': 'inicio', 'detalle_establecimiento': 'inicio',
+              'calendario': 'calendario', 'formulario': 'calendario',
+              'confirmacion_reserva': 'calendario', 'reservas': 'reservas', 'perfil': 'perfil'}
 
 
 class Pestana(ButtonBehavior, MDBoxLayout):

@@ -23,3 +23,17 @@ class APIClient:
             timeout=self.timeout,
             **kwargs
         )
+
+
+def extraer_detalle_error(respuesta, defecto):
+    """Extrae un mensaje legible desde la respuesta JSON de FastAPI."""
+    try:
+        cuerpo = respuesta.json()
+    except ValueError:
+        return defecto
+    detalle = cuerpo.get("detail")
+    if isinstance(detalle, str) and detalle.strip():
+        return detalle.strip()
+    if isinstance(detalle, list) and detalle:
+        return "Los datos ingresados no son válidos. Revisa los campos e intenta nuevamente."
+    return defecto
