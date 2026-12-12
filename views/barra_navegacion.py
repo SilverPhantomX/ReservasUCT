@@ -15,10 +15,11 @@ class Pestana(ButtonBehavior, MDBoxLayout):
 
 
 class BarraNavegacion(MDBoxLayout):
-    def __init__(self, screen_manager, **kwargs):
+    def __init__(self, screen_manager, sesion_activa, **kwargs):
         super().__init__(size_hint_y=None, height=0, md_bg_color=BLANCO,
                          line_color=BORDE, **kwargs)
         self.sm = screen_manager
+        self.sesion_activa = sesion_activa
         self.items = {}
         for icono, texto, destino in (
             ('home', 'Inicio', 'inicio'), ('calendar', 'Calendario', 'calendario'),
@@ -37,12 +38,12 @@ class BarraNavegacion(MDBoxLayout):
         self.marcar()
 
     def navegar(self, destino):
-        if not self.disabled and self.sm.current != destino:
+        if self.sesion_activa() and not self.disabled and self.sm.current != destino:
             self.sm.current = destino
 
     def marcar(self, *args):
         activa = PESTANA_DE.get(self.sm.current)
-        visible = activa is not None
+        visible = activa is not None and self.sesion_activa()
         self.opacity = int(visible)
         self.disabled = not visible
         self.height = dp(64) if visible else 0

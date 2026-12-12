@@ -5,14 +5,13 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.scrollview import MDScrollView
-from views.componentes import BarraFiltros, banner, boton_contorno, campo_texto
+from views.componentes import BarraFiltros, banner, boton_contorno, boton_enlace, campo_texto
 from views.estilos import AZUL, FONDO, GRIS_TEXTO
 from views.tarjeta_establecimiento import tarjeta_establecimiento
-from services.categoria_service import obtener_categorias
-from services.establecimiento_service import obtener_establecimientos
+from services.catalogo_local import aviso_catalogo_guardado
+from services.catalogo_service import CatalogoNoDisponible
 from services.tareas import ejecutar_tarea
 
-POR_PAGINA = 20
 TODAS = ('Todas', None)
 
 
@@ -26,6 +25,9 @@ class InicioScreen(MDScreen):
         self._version = 0
         self._pendiente = False
         self._silencio = False
+        self._lista_guardada = False
+        self._fecha_mas_antigua = None
+        self._sesion_activa = None
         self._buscar_trigger = Clock.create_trigger(self._buscar_programada, 0.35)
 
         base = MDBoxLayout(orientation='vertical')
@@ -42,14 +44,16 @@ class InicioScreen(MDScreen):
         self.filtros = BarraFiltros(self._cambio_categoria)
         self.filtros.establecer([TODAS])
         cabecera.add_widget(self.filtros)
-        base.add_widget(cabecera)
+        self.cabecera = cabecera
+        self.acceder = boton_enlace('Iniciar sesión', lambda *_: setattr(self.manager, 'current', 'login'))
+        base.add_widget(self.cabecera)
 
         scroll = MDScrollView()
         cuerpo = MDBoxLayout(orientation='vertical', adaptive_height=True,
                              padding=(dp(16), dp(4), dp(16), dp(16)), spacing=dp(12))
         self.estado = MDLabel(text='', adaptive_height=True, font_style='Label', role='large',
                               theme_text_color='Custom', text_color=GRIS_TEXTO)
-        cuerpo.add_widget(self.estado)
+        self.cabecera.add_widget(self.estado)
         self.lista = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(12))
         cuerpo.add_widget(self.lista)
         self.mas = boton_contorno('Cargar más', AZUL, self.cargar_mas)
@@ -67,11 +71,20 @@ class InicioScreen(MDScreen):
         self.buscar.bind(text=self._cambio_texto)
 
     def on_pre_enter(self, *args):
-        usuario = MDApp.get_running_app().sesion.usuario or {}
-        self.saludo.text = 'Hola, ' + usuario.get('nombre', '')
-        # Al volver desde el detalle se conserva la lista; solo se carga si está vacía.
-        if not self.lista.children:
+        sesion = MDApp.get_running_app().sesion
+        usuario = sesion.usuario or {}
+        activa = sesion.esta_activa()
+        self.saludo.text = 'Hola, ' + usuario.get('nombre', '') if activa else 'Catálogo guardado'
+        if activa and self.acceder.parent is not None:
+            self.cabecera.remove_widget(self.acceder)
+        elif not activa and self.acceder.parent is None:
+            self.cabecera.add_widget(self.acceder)
+        cambio_sesion = self._sesion_activa != activa
+        self._sesion_activa = activa
+        if not self.lista.children or cambio_sesion:
             self.cargar()
+        elif self._lista_guardada:
+            self._cambio_categoria(self.filtros.valor)
 
     def _cambio_texto(self, *args):
         if not self._silencio:
@@ -81,7 +94,9 @@ class InicioScreen(MDScreen):
 
     def _cambio_categoria(self, valor):
         if not self._silencio:
-            self.cargar()
+            self._buscar_trigger.cancel()
+            self._invalidar()
+            self._iniciar_busqueda()
 
     def _invalidar(self):
         self._version += 1
@@ -90,6 +105,7 @@ class InicioScreen(MDScreen):
         self.estado.text = 'Buscando establecimientos...'
         self.lista.clear_widgets()
         self.desplazamiento = 0
+        self._fecha_mas_antigua = None
         self._mostrar(self.reintentar, False)
         self._mostrar(self.limpiar_filtros, False)
 
@@ -98,6 +114,8 @@ class InicioScreen(MDScreen):
 
     def cargar(self, *args):
         self._buscar_trigger.cancel()
+        self._lista_guardada = False
+        self.categorias_cargadas = False
         self._invalidar()
         self._iniciar_busqueda()
 
@@ -107,7 +125,7 @@ class InicioScreen(MDScreen):
         self.buscar.text = ''
         self.filtros.seleccionar(None, notificar=False)
         self._silencio = False
-        self.cargar()
+        self._cambio_categoria(None)
 
     def _iniciar_busqueda(self):
         if self.procesando:
@@ -126,15 +144,22 @@ class InicioScreen(MDScreen):
     def _consultar(self):
         self.procesando = True
         self.mas.disabled = True
-        self.estado.text = 'Cargando establecimientos...'
+        if self._fecha_mas_antigua is None:
+            self.estado.text = 'Cargando establecimientos...'
         version = self._version
         nombre, categoria = self.filtro
         offset = self.desplazamiento
         cargar_categorias = not self.categorias_cargadas
+        app = MDApp.get_running_app()
+        solo_guardado = self._lista_guardada or not app.sesion.esta_activa()
 
         def tarea():
-            categorias = obtener_categorias() if cargar_categorias else None
-            return categorias, obtener_establecimientos(nombre, categoria, offset)
+            try:
+                return app.catalogo.consultar_lista(
+                    nombre, categoria, offset, cargar_categorias, solo_guardado=solo_guardado,
+                )
+            except CatalogoNoDisponible as error:
+                return error
         ejecutar_tarea(tarea, lambda resultado: self._resultado(version, resultado),
                        lambda mensaje: self._error(version, mensaje))
 
@@ -144,24 +169,39 @@ class InicioScreen(MDScreen):
             self._iniciar_busqueda()
 
     def _resultado(self, version, resultado):
+        if isinstance(resultado, CatalogoNoDisponible):
+            self._error(version, str(resultado))
+            return
         if version == self._version:
-            categorias, establecimientos = resultado
-            if categorias is not None:
-                opciones = [TODAS] + [(c['nombre'], c['id_categoria']) for c in categorias]
+            guardado = resultado.actualizado_en is not None
+            if guardado and not self._lista_guardada:
+                self.lista.clear_widgets()
+                self.desplazamiento = 0
+            self._lista_guardada = guardado
+            if resultado.categorias is not None:
+                opciones = [TODAS] + [(c['nombre'], c['id_categoria']) for c in resultado.categorias]
                 self._silencio = True
-                self.filtros.establecer(opciones, self.filtros.valor)
+                opcion = self.filtros.valor
+                if opcion is None or any(valor == opcion for _, valor in opciones):
+                    self.filtros.establecer(opciones, opcion)
                 self._silencio = False
-                self.categorias_cargadas = True
-            for datos in establecimientos:
-                self.lista.add_widget(tarjeta_establecimiento(datos))
-            self.desplazamiento += len(establecimientos)
-            self.mas.disabled = len(establecimientos) < POR_PAGINA
+                self.categorias_cargadas = not guardado
+            for datos in resultado.establecimientos:
+                self.lista.add_widget(tarjeta_establecimiento(datos, guardado=guardado))
+            self.desplazamiento += len(resultado.establecimientos)
+            self.mas.disabled = not resultado.hay_mas
             if self.desplazamiento:
-                self.estado.text = f'{self.desplazamiento} establecimientos mostrados'
+                texto = f'{self.desplazamiento} establecimientos mostrados'
             else:
-                self.estado.text = 'No se encontraron establecimientos.'
+                texto = 'No hay coincidencias guardadas.' if guardado else 'No se encontraron establecimientos.'
                 hay_filtros = bool(self.filtro[0] or self.filtro[1] is not None)
                 self._mostrar(self.limpiar_filtros, hay_filtros)
+            if guardado:
+                fecha = resultado.actualizado_en
+                self._fecha_mas_antigua = min(self._fecha_mas_antigua or fecha, fecha)
+                texto = f'{aviso_catalogo_guardado(self._fecha_mas_antigua)} {texto}'
+            self.estado.text = texto
+            self._mostrar(self.reintentar, guardado and MDApp.get_running_app().sesion.esta_activa())
         self._fin()
 
     def _mostrar(self, boton, visible):
@@ -174,8 +214,11 @@ class InicioScreen(MDScreen):
 
     def _error(self, version, mensaje):
         if version == self._version:
-            self.estado.text = 'No se pudo cargar. Comprueba la conexión.'
-            self._mostrar(self.reintentar, True)
+            self.lista.clear_widgets()
+            self.desplazamiento = 0
+            self.mas.disabled = True
+            self.estado.text = mensaje
+            self._mostrar(self.reintentar, MDApp.get_running_app().sesion.esta_activa())
         self._fin()
 
     def limpiar(self):
@@ -187,6 +230,9 @@ class InicioScreen(MDScreen):
         self.filtros.establecer([TODAS])
         self._silencio = False
         self.categorias_cargadas = False
+        self._lista_guardada = False
+        self._fecha_mas_antigua = None
+        self._sesion_activa = None
         self.lista.clear_widgets()
         self.desplazamiento = 0
         self.mas.disabled = True

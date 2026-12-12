@@ -37,14 +37,26 @@ class LoginScreen(MDScreen):
         self.campo_correo = campo_texto("Correo", "email-outline")
         self.campo_contrasena = campo_texto("Contraseña", "lock-outline", password=True)
 
+        registro = boton_enlace("Regístrate", lambda x: setattr(self.manager, 'current', 'registro'))
         self.add_widget(formulario_acceso("Iniciar sesión", [
             self.campo_correo,
             self.campo_contrasena,
             boton_principal("Ingresar", self.iniciar_sesion, icono="login"),
             MDLabel(text="¿No tienes cuenta?", halign="center", adaptive_height=True,
                     theme_text_color="Custom", text_color=GRIS_TEXTO),
-            boton_enlace("Regístrate", lambda x: setattr(self.manager, 'current', 'registro')),
+            registro,
         ]))
+        self.caja_acceso = registro.parent
+        self.abrir_guardado = boton_enlace(
+            "Ver catálogo guardado", lambda *_: setattr(self.manager, "current", "inicio"),
+        )
+
+    def on_pre_enter(self, *args):
+        hay_guardado = MDApp.get_running_app().catalogo.hay_guardado()
+        if hay_guardado and self.abrir_guardado.parent is None:
+            self.caja_acceso.add_widget(self.abrir_guardado)
+        elif not hay_guardado and self.abrir_guardado.parent is not None:
+            self.caja_acceso.remove_widget(self.abrir_guardado)
 
     def iniciar_sesion(self, *args):
 

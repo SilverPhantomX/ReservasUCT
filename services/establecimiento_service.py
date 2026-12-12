@@ -16,8 +16,7 @@ def obtener_establecimientos(nombre='', id_categoria=None, desplazamiento=0):
 
 def obtener_establecimiento_detalle(id_establecimiento):
     respuesta = APIClient().get(f'/establecimientos/{id_establecimiento}')
-    if respuesta.status_code != 200:
-        raise ValueError(extraer_detalle_error(respuesta, 'No se pudo cargar el establecimiento.'))
+    respuesta.raise_for_status()
     return respuesta.json()
 
 
@@ -30,15 +29,13 @@ def obtener_imagenes_establecimiento(id_establecimiento):
 
 def obtener_servicios_establecimiento(id_establecimiento):
     respuesta = APIClient().get(f'/establecimientos/{id_establecimiento}/catalogo/servicios')
-    if respuesta.status_code != 200:
-        raise ValueError(extraer_detalle_error(respuesta, 'No se pudieron cargar los servicios.'))
+    respuesta.raise_for_status()
     return respuesta.json()
 
 
 def obtener_reglas_establecimiento(id_establecimiento):
     respuesta = APIClient().get(f'/establecimientos/{id_establecimiento}/catalogo/reglas')
-    if respuesta.status_code != 200:
-        raise ValueError(extraer_detalle_error(respuesta, 'No se pudieron cargar las reglas del establecimiento.'))
+    respuesta.raise_for_status()
     return respuesta.json()
 
 
@@ -60,17 +57,10 @@ def obtener_recursos_establecimiento(id_establecimiento, id_servicio, cantidad_p
 
 
 def cargar_detalle_establecimiento(id_establecimiento):
-    """Carga detalle, imágenes, servicios y reglas de un establecimiento.
-    Devuelve (errores, detalle, imagenes, servicios, reglas)."""
-    try:
-        detalle = obtener_establecimiento_detalle(id_establecimiento)
-        imagenes = obtener_imagenes_establecimiento(id_establecimiento)
-        servicios = obtener_servicios_establecimiento(id_establecimiento)
-        reglas = obtener_reglas_establecimiento(id_establecimiento)
-        return [], detalle, imagenes, servicios, reglas
-    except ValueError as error:
-        return [str(error)], None, [], [], None
-    except requests.exceptions.Timeout:
-        return ['El servidor tardó demasiado en responder.'], None, [], [], None
-    except requests.exceptions.RequestException:
-        return ['No se pudo conectar con el servidor.'], None, [], [], None
+    """Deja accesibles los estados HTTP para distinguir red y denegación."""
+    return (
+        obtener_establecimiento_detalle(id_establecimiento),
+        obtener_imagenes_establecimiento(id_establecimiento),
+        obtener_servicios_establecimiento(id_establecimiento),
+        obtener_reglas_establecimiento(id_establecimiento),
+    )

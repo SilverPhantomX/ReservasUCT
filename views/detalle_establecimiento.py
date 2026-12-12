@@ -7,7 +7,8 @@ from kivymd.uix.label import MDLabel
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 
-from services.establecimiento_service import cargar_detalle_establecimiento
+from services.catalogo_local import aviso_catalogo_guardado
+from services.catalogo_service import CatalogoNoDisponible
 from services.reserva_service import formatear_precio
 from views.componentes import (
     ajustar_ancho,
@@ -54,6 +55,9 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.imagenes = []
         self.servicios = []
         self.reglas = None
+        self.desde_guardado = False
+        self.actualizado_en = None
+        self.servicios_guardados = False
         self.cargando = False
         self._cargado_id = None
         self._version = 0
@@ -143,7 +147,7 @@ class DetalleEstablecimientoScreen(MDScreen):
 
         self.add_widget(raiz)
 
-    def seleccionar_establecimiento(self, datos_basicos):
+    def seleccionar_establecimiento(self, datos_basicos, *, guardado=False):
         """Prepara la pantalla con los datos iniciales desde Inicio."""
         nuevo_id = datos_basicos.get("id_establecimiento")
         self._version += 1
@@ -153,6 +157,9 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.servicios = []
         self.imagenes = []
         self.reglas = None
+        self.desde_guardado = guardado
+        self.actualizado_en = None
+        self.servicios_guardados = False
         self.id_establecimiento = nuevo_id
         self.establecimiento = datos_basicos
         self.lbl_barra_titulo.text = datos_basicos.get("nombre") or "Establecimiento"
@@ -188,21 +195,28 @@ class DetalleEstablecimientoScreen(MDScreen):
         )
 
     def cargar_datos(self, forzar=False):
-        if self.id_establecimiento is None:
+        if self.id_establecimiento is None or self.cargando:
             return
-        if not forzar and (
-            self._cargado_id == self.id_establecimiento
-            or (self.cargando and self._cargando_version == self._version)
-        ):
+        if not forzar and self._cargado_id == self.id_establecimiento:
             return
         if forzar:
             self._version += 1
         self.cargando = True
+        self.btn_reservar.disabled = True
         version = self._version
         self._cargando_version = version
         id_objetivo = self.id_establecimiento
+        app = MDApp.get_running_app()
+        solo_guardado = not app.sesion.esta_activa() or (self.desde_guardado and not forzar)
+
+        def consultar():
+            try:
+                return app.catalogo.consultar_detalle(id_objetivo, solo_guardado=solo_guardado)
+            except CatalogoNoDisponible as error:
+                return error
+
         ejecutar_con_carga(
-            lambda: cargar_detalle_establecimiento(id_objetivo),
+            consultar,
             lambda resultado: self._al_cargar(version, id_objetivo, resultado),
             lambda mensaje: self._al_error(version, mensaje),
             "Cargando detalle...",
@@ -213,22 +227,16 @@ class DetalleEstablecimientoScreen(MDScreen):
             return
         self.cargando = False
         self._cargando_version = None
-        errores, detalle, imagenes, servicios, reglas = resultado
-        if errores:
-            self.contenido.clear_widgets()
-            self.contenido.add_widget(
-                estado_vacio("alert-circle-outline", "No se pudo cargar", "\n".join(errores))
-            )
-            self.contenido.add_widget(
-                boton_contorno("REINTENTAR", AZUL, lambda *_: self.cargar_datos(forzar=True))
-            )
-            self.btn_reservar.disabled = True
+        if isinstance(resultado, CatalogoNoDisponible):
+            self._al_error(version, str(resultado))
             return
 
-        self.establecimiento = detalle
-        self.imagenes = imagenes or []
-        self.servicios = servicios or []
-        self.reglas = reglas or {}
+        self.establecimiento = resultado.establecimiento
+        self.imagenes = resultado.imagenes
+        self.servicios = resultado.servicios or []
+        self.reglas = resultado.reglas
+        self.actualizado_en = resultado.actualizado_en
+        self.servicios_guardados = resultado.servicios is not None
         self._cargado_id = id_objetivo
         self._renderizar()
 
@@ -237,7 +245,15 @@ class DetalleEstablecimientoScreen(MDScreen):
             return
         self.cargando = False
         self._cargando_version = None
-        mostrar_dialogo("Error", mensaje)
+        self._cargado_id = None
+        self.servicios = []
+        self.btn_reservar.disabled = True
+        self.contenido.clear_widgets()
+        self.contenido.add_widget(estado_vacio("alert-circle-outline", "No se pudo cargar", mensaje))
+        if MDApp.get_running_app().sesion.esta_activa():
+            self.contenido.add_widget(
+                boton_contorno("REINTENTAR", AZUL, lambda *_: self.cargar_datos(forzar=True))
+            )
 
     def _renderizar(self):
         self.contenido.clear_widgets()
@@ -246,6 +262,15 @@ class DetalleEstablecimientoScreen(MDScreen):
         categoria = (est.get("categoria") or {}).get("nombre", "")
         self.lbl_barra_titulo.text = nombre
         self.lbl_barra_subtitulo.text = categoria or "Detalle y servicios"
+        guardado = self.actualizado_en is not None
+        if guardado:
+            self.contenido.add_widget(tarjeta(
+                MDLabel(
+                    text=f"{aviso_catalogo_guardado(self.actualizado_en)} Conéctate para reservar.",
+                    adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO,
+                ),
+                color=AZUL_SUAVE,
+            ))
 
         # Imagen principal / portada
         portada = next((img.get("imagen_url") for img in self.imagenes if img.get("es_portada")), None)
@@ -287,14 +312,15 @@ class DetalleEstablecimientoScreen(MDScreen):
         bloque_info.add_widget(encabezado)
 
         descripcion = (est.get("descripcion") or "").strip()
-        bloque_info.add_widget(
-            MDLabel(
-                text=descripcion or "Sin descripción registrada.",
-                adaptive_height=True,
-                theme_text_color="Custom",
-                text_color=GRIS_TEXTO,
+        if not guardado:
+            bloque_info.add_widget(
+                MDLabel(
+                    text=descripcion or "Sin descripción registrada.",
+                    adaptive_height=True,
+                    theme_text_color="Custom",
+                    text_color=GRIS_TEXTO,
+                )
             )
-        )
 
         ubicacion_partes = [est[k] for k in ("direccion", "ciudad", "region", "pais") if est.get(k)]
         if ubicacion_partes:
@@ -315,7 +341,7 @@ class DetalleEstablecimientoScreen(MDScreen):
         # Servicios disponibles
         self.contenido.add_widget(
             MDLabel(
-                text="Servicios disponibles",
+                text="Servicios guardados" if guardado else "Servicios disponibles",
                 bold=True,
                 adaptive_height=True,
                 font_style="Title",
@@ -324,10 +350,16 @@ class DetalleEstablecimientoScreen(MDScreen):
         )
 
         if not self.servicios:
+            mensaje = "Este establecimiento no tiene servicios disponibles en este momento."
+            if guardado:
+                mensaje = (
+                    "La última consulta no encontró servicios." if self.servicios_guardados
+                    else "Los servicios de este establecimiento aún no están guardados."
+                )
             self.contenido.add_widget(
                 tarjeta(
                     MDLabel(
-                        text="Este establecimiento no tiene servicios disponibles en este momento.",
+                        text=mensaje,
                         adaptive_height=True,
                         theme_text_color="Custom",
                         text_color=GRIS_TEXTO,
@@ -337,9 +369,9 @@ class DetalleEstablecimientoScreen(MDScreen):
             )
             self.btn_reservar.disabled = True
         else:
-            self.btn_reservar.disabled = False
+            self.btn_reservar.disabled = guardado
             for servicio in self.servicios:
-                self.contenido.add_widget(self._construir_tarjeta_servicio(servicio))
+                self.contenido.add_widget(self._construir_tarjeta_servicio(servicio, guardado=guardado))
 
     def _construir_tarjeta_reglas(self, reglas):
         confirmacion = (
@@ -408,7 +440,7 @@ class DetalleEstablecimientoScreen(MDScreen):
 
         return tarjeta(*elementos, color=AZUL_SUAVE)
 
-    def _construir_tarjeta_servicio(self, servicio):
+    def _construir_tarjeta_servicio(self, servicio, *, guardado=False):
         nombre = servicio.get("nombre") or "Servicio"
         descripcion = (servicio.get("descripcion") or "").strip()
         duracion = servicio.get("duracion_minutos", 0)
@@ -429,17 +461,21 @@ class DetalleEstablecimientoScreen(MDScreen):
                 )
             )
         elementos.append(fila_icono("timer-outline", f"Duración: {duracion} minutos"))
-        elementos.append(
-            boton_contorno(
-                "Reservar este servicio",
-                AZUL,
-                lambda *_, s=servicio: self.iniciar_reserva(s),
-                icono="calendar-plus",
+        if not guardado:
+            elementos.append(
+                boton_contorno(
+                    "Reservar este servicio",
+                    AZUL,
+                    lambda *_, s=servicio: self.iniciar_reserva(s),
+                    icono="calendar-plus",
+                )
             )
-        )
         return tarjeta(*elementos, color=BLANCO)
 
     def iniciar_reserva(self, servicio=None):
+        app = MDApp.get_running_app()
+        if self.cargando or self.actualizado_en is not None or not app.sesion.esta_activa():
+            return
         if not self.servicios:
             mostrar_dialogo("Sin servicios", "Este establecimiento aún no tiene servicios disponibles.")
             return
@@ -452,6 +488,7 @@ class DetalleEstablecimientoScreen(MDScreen):
             servicio_inicial=servicio_inicial,
         )
         self.manager.current = "formulario"
+        app.analitica.registrar("flujo_reserva_iniciado")
 
     def volver_inicio(self, *args):
         self.manager.current = "inicio"
