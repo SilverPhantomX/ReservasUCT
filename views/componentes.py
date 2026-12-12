@@ -185,6 +185,15 @@ def campo_texto(hint, icono, password=False):
                        theme_line_color="Custom", line_color_normal=BORDE, line_color_focus=AZUL)
 
 
+def visible_en_scroll(control, scroll):
+    """Comprueba que el centro del control esté dentro de la zona visible."""
+    if control.get_root_window() is None:
+        return False
+    x, y = control.to_window(*control.center)
+    izquierda, abajo = scroll.to_window(*scroll.pos)
+    return izquierda < x < izquierda + scroll.width and abajo < y < abajo + scroll.height
+
+
 def boton_principal(texto, accion, icono=None):
     """Botón azul relleno de ancho completo (acción principal de la pantalla)."""
     partes = []

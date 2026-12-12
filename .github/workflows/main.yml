@@ -2,7 +2,7 @@ name: Compilar APK Turtly
 
 on:
   push:
-    branches: [test]
+    branches: [ci/ei5-android]
   workflow_dispatch:
 
 jobs:
@@ -12,6 +12,7 @@ jobs:
     env:
       ANDROID_HOME: /home/runner/.android/sdk
       ANDROID_SDK_ROOT: /home/runner/.android/sdk
+      NDK_VERSION: 28.2.13676358
 
     steps:
       - name: Descargar repositorio
@@ -31,7 +32,8 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
 
       - name: Instalar dependencias del sistema
         run: |
@@ -40,14 +42,13 @@ jobs:
             git zip unzip build-essential \
             autoconf automake autopoint gettext \
             libtool libtool-bin libltdl-dev \
-            pkg-config zlib1g-dev \
-            libncurses5-dev libncursesw5-dev \
-            libtinfo6 cmake libffi-dev \
+            pkg-config zlib1g-dev libncurses-dev \
+            cmake ninja-build lld libffi-dev \
             libssl-dev libcairo2-dev
 
       - name: Instalar Buildozer y Cython
         run: |
-          pip install buildozer==1.6.0 setuptools
+          python -m pip install 'pip==25.3' buildozer==1.6.0 setuptools
           pip install cython==0.29.34
 
       - name: Configurar compatibilidad Android SDK
@@ -86,7 +87,40 @@ jobs:
 
       - name: Compilar APK
         run: |
-          buildozer -v android debug
+          set -euo pipefail
+          mkdir -p artifacts
+          export PIP_CONSTRAINT="$PWD/android_build/pip-constraints.txt"
+          python android_build/prepare.py 2>&1 | tee artifacts/preparacion.log
+          export APP_ANDROID_NDK_PATH="$ANDROID_HOME/ndk/$NDK_VERSION"
+          test -x "$APP_ANDROID_NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          python - <<'PYTHON'
+          import configparser
+          import os
+          from pathlib import Path
+
+          ruta = Path("buildozer.spec")
+          config = configparser.RawConfigParser()
+          config.read(ruta, encoding="utf-8")
+          config.set("app", "android.sdk_path", os.environ["ANDROID_HOME"])
+          config.set("app", "android.ndk_path", os.environ["APP_ANDROID_NDK_PATH"])
+          with ruta.open("w", encoding="utf-8") as archivo:
+              config.write(archivo)
+          PYTHON
+          buildozer -v android debug 2>&1 | tee artifacts/build.log
+
+      - name: Verificar firma y manifiesto
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(bin/*.apk)
+          test "${#apks[@]}" -eq 1
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -t "${apks[0]}" > artifacts/zip.log
+          "$tools/apksigner" verify --verbose --print-certs "${apks[0]}" | tee artifacts/firma.log
+          "$tools/aapt" dump badging "${apks[0]}" | tee artifacts/apk.log
+          grep -q "^package: name='org.uct.reservasuct'" artifacts/apk.log
+          grep -q "native-code: 'arm64-v8a'" artifacts/apk.log
+          grep -q "targetSdkVersion:'35'" artifacts/apk.log
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
@@ -94,3 +128,11 @@ jobs:
           name: Turtly-apk
           path: bin/*.apk
           if-no-files-found: error
+
+      - name: Conservar evidencia de compilación
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Turtly-Usuario-android-logs
+          path: artifacts/*.log
+          if-no-files-found: ignore

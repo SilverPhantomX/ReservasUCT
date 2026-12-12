@@ -11,12 +11,11 @@ ALTO_IMAGEN = dp(150)
 CLAVES_IMAGEN = ('imagen_portada_url', 'portada_url', 'imagen_url', 'logo_url')
 
 
-def _abrir_detalle(datos):
+def _abrir_detalle(datos, guardado):
     sm = MDApp.get_running_app().sm
     detalle = sm.get_screen("detalle_establecimiento")
-    detalle.seleccionar_establecimiento(datos)
+    detalle.seleccionar_establecimiento(datos, guardado=guardado)
     sm.current = "detalle_establecimiento"
-    detalle.cargar_datos(forzar=True)
 
 
 def _url_imagen(datos):
@@ -42,7 +41,7 @@ def _imagen(url):
     return contenedor
 
 
-def tarjeta_establecimiento(datos):
+def tarjeta_establecimiento(datos, *, guardado=False):
     nombre = datos.get('nombre') or 'Establecimiento'
     categoria = (datos.get('categoria') or {}).get('nombre', '')
     ubicacion = ', '.join(datos[k] for k in ('ciudad', 'region') if datos.get(k))
@@ -63,5 +62,6 @@ def tarjeta_establecimiento(datos):
     if descripcion:
         partes.append(MDLabel(text=descripcion, adaptive_height=True, font_style='Body', role='medium',
                               theme_text_color='Custom', text_color=GRIS_TEXTO))
-    partes.append(boton_principal('Ver detalle y reservar', lambda *_, d=datos: _abrir_detalle(d)))
+    texto = 'Ver detalle guardado' if guardado else 'Ver detalle y reservar'
+    partes.append(boton_principal(texto, lambda *_: _abrir_detalle(datos, guardado)))
     return tarjeta(*partes, color=BLANCO)

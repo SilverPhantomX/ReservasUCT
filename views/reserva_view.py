@@ -102,6 +102,10 @@ class ReservaScreen(MDScreen):
     # ---------- ciclo de vida ----------
 
     def on_pre_enter(self, *args):
+        preferida = MDApp.get_running_app().preferencias.obtener("pestana_reservas")
+        if self.pestanas.valor != preferida:
+            self.pestanas.seleccionar(preferida, notificar=False)
+            self._preparar_estados(reiniciar=True)
         # Se muestra al tiro lo último que se tenía y se actualiza desde el backend.
         if self.cargado:
             self._pintar_lista()
@@ -197,6 +201,7 @@ class ReservaScreen(MDScreen):
         self.filtro_estado.establecer(opciones, None if reiniciar else self.filtro_estado.valor)
 
     def _cambio_pestana(self, valor):
+        MDApp.get_running_app().preferencias.guardar("pestana_reservas", valor)
         self._preparar_estados(reiniciar=True)
         self._pintar_lista()
 

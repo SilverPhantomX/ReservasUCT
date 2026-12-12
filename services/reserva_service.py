@@ -132,7 +132,9 @@ def crear_reserva(
             try:
                 detalle = sesion.get(f"/reservas/mis-reservas/{id_reserva}")
                 if detalle is not None and detalle.status_code == 200:
-                    reserva = detalle.json()
+                    datos = detalle.json()
+                    if isinstance(datos, dict) and datos.get("id_reserva") == id_reserva:
+                        reserva = datos
             except requests.exceptions.RequestException:
                 pass
         return [], reserva, False

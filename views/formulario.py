@@ -24,6 +24,7 @@ from views.componentes import (
     fila_icono,
     mostrar_dialogo,
     tarjeta,
+    visible_en_scroll,
 )
 from views.estilos import (
     ALTO_BARRA,
@@ -99,7 +100,7 @@ class FormularioScreen(MDScreen):
         barra.add_widget(textos_barra)
         raiz.add_widget(barra)
 
-        scroll = MDScrollView()
+        self.scroll = MDScrollView()
         self.contenido = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(14))
         ajustar_ancho(self.contenido)
 
@@ -238,6 +239,10 @@ class FormularioScreen(MDScreen):
             self.solicitar_confirmacion,
             icono="check-circle-outline",
         )
+        self.texto_confirmar = next(
+            hijo for hijo in self.btn_confirmar.children if isinstance(hijo, MDButtonText)
+        )
+        self.variante_confirmar = None
         self.caja_formulario.add_widget(self.btn_confirmar)
         self.caja_formulario.add_widget(
             boton_contorno("VER MIS RESERVAS", AZUL, lambda *_: setattr(self.manager, "current", "reservas"))
@@ -246,8 +251,8 @@ class FormularioScreen(MDScreen):
         # Estado vacío cuando no hay establecimiento seleccionado
         self.caja_vacia = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
 
-        scroll.add_widget(self.contenido)
-        raiz.add_widget(scroll)
+        self.scroll.add_widget(self.contenido)
+        raiz.add_widget(self.scroll)
         self.add_widget(raiz)
         self._renderizar_contenedor()
 
@@ -273,6 +278,17 @@ class FormularioScreen(MDScreen):
 
     def on_pre_enter(self, *args):
         self._renderizar_contenedor()
+        self.actualizar_configuracion(registrar=False)
+
+    def actualizar_configuracion(self, _dt=0, *, registrar=True):
+        if self.manager.current != self.name or not self._tiene_contexto():
+            return
+        app = MDApp.get_running_app()
+        app.configuracion_remota.recargar()
+        texto, self.variante_confirmar = app.configuracion_remota.presentacion(app.analitica.sesion)
+        self.texto_confirmar.text = texto
+        if registrar and visible_en_scroll(self.texto_confirmar, self.scroll):
+            app.analitica.registrar_variante(self.variante_confirmar)
 
     def _tiene_contexto(self):
         return self.establecimiento is not None and bool(self.servicios)
@@ -592,6 +608,7 @@ class FormularioScreen(MDScreen):
     def solicitar_confirmacion(self, *args):
         if self.procesando:
             return
+        MDApp.get_running_app().analitica.registrar_variante(self.variante_confirmar)
         errores = self._validar_formulario()
         if errores:
             mostrar_dialogo("Revisa los datos", "\n".join(errores))
@@ -649,6 +666,22 @@ class FormularioScreen(MDScreen):
         cantidad = self.cantidad_personas
         motivo = self.campo_motivo.text.strip() or None
         observaciones = self.campo_observaciones.text.strip() or None
+        intento = app.analitica.iniciar_intento()
+
+        def completar(resultado):
+            errores, reserva, sesion_expirada = resultado
+            if sesion_expirada:
+                desenlace = "sesion_expirada"
+            elif errores or not isinstance(reserva, dict) or not reserva.get("id_reserva"):
+                desenlace = "sin_confirmar"
+            else:
+                desenlace = "confirmado"
+            app.analitica.terminar_intento(intento, desenlace)
+            self._al_crear_reserva(resultado)
+
+        def fallar(mensaje):
+            app.analitica.terminar_intento(intento, "sin_confirmar")
+            self._al_error_reserva(mensaje)
 
         ejecutar_con_carga(
             lambda: crear_reserva(
@@ -661,8 +694,8 @@ class FormularioScreen(MDScreen):
                 motivo,
                 observaciones,
             ),
-            self._al_crear_reserva,
-            self._al_error_reserva,
+            completar,
+            fallar,
             "Registrando reserva...",
         )
 
