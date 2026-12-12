@@ -6,7 +6,7 @@ from views.estilos import AZUL, BLANCO, BORDE, GRIS_TEXTO
 
 PESTANA_DE = {'inicio': 'inicio', 'detalle_establecimiento': 'inicio',
               'calendario': 'calendario', 'formulario': 'calendario',
-              'confirmacion_reserva': 'calendario', 'reservas': 'reservas', 'perfil': 'perfil'}
+              'confirmacion_reserva': 'calendario', 'reservas': 'reservas', 'detalle_reserva': 'reservas', 'perfil': 'perfil'}
 
 
 class Pestana(ButtonBehavior, MDBoxLayout):

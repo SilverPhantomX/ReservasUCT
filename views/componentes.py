@@ -3,6 +3,7 @@ Widgets reutilizables de la interfaz (solo presentación, sin lógica de negocio
 Así cada pantalla arma su vista con las mismas piezas y el estilo queda en un solo lugar.
 """
 from kivy.metrics import dp
+from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.image import Image
 from kivy.uix.modalview import ModalView
 from kivymd.uix.anchorlayout import MDAnchorLayout
@@ -11,6 +12,7 @@ from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText, MDIconButton
 from kivymd.uix.dialog import MDDialog, MDDialogButtonContainer, MDDialogHeadlineText, MDDialogSupportingText
 from kivymd.uix.label import MDLabel, MDIcon
 from kivymd.uix.progressindicator import MDCircularProgressIndicator
+from kivymd.uix.scrollview import MDScrollView
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText, MDTextFieldLeadingIcon
 
 from services.tareas import ejecutar_tarea
@@ -122,6 +124,55 @@ def indicador(icono, color, numero_label, texto):
                                font_style="Label", role="small",
                                theme_text_color="Custom", text_color=GRIS_TEXTO))
     return columna
+
+
+# ---------- filtros ----------
+
+class _ChipFiltro(ButtonBehavior, MDBoxLayout):
+    """Chip que se puede tocar (los chips de `chip()` solo muestran información)."""
+
+
+class BarraFiltros(MDScrollView):
+    """Fila de chips con desplazamiento horizontal donde se elige una sola opción.
+    `al_cambiar(valor)` se llama cuando el usuario toca otra opción."""
+
+    def __init__(self, al_cambiar, **kwargs):
+        super().__init__(do_scroll_x=True, do_scroll_y=False, bar_width=0,
+                         size_hint_y=None, height=dp(44), **kwargs)
+        self.al_cambiar = al_cambiar
+        self.valor = None
+        self._chips = {}
+        self._fila = MDBoxLayout(adaptive_width=True, spacing=dp(8), padding=(dp(2), dp(4)))
+        self.add_widget(self._fila)
+
+    def establecer(self, opciones, valor=None):
+        """`opciones` es una lista de (texto, valor). No dispara `al_cambiar`."""
+        self._fila.clear_widgets()
+        self._chips = {}
+        for texto, clave in opciones:
+            etiqueta = MDLabel(text=texto, adaptive_size=True, font_style="Label", role="large",
+                               pos_hint={"center_y": 0.5}, theme_text_color="Custom")
+            chip_filtro = _ChipFiltro(size_hint=(None, None), height=dp(36), padding=(dp(14), 0),
+                                      radius=[dp(18)], line_color=BORDE,
+                                      on_release=lambda _, v=clave: self.seleccionar(v))
+            chip_filtro.add_widget(etiqueta)
+            chip_filtro.bind(minimum_width=chip_filtro.setter("width"))
+            self._fila.add_widget(chip_filtro)
+            self._chips[clave] = (chip_filtro, etiqueta)
+        self.seleccionar(valor, notificar=False)
+
+    def seleccionar(self, valor, notificar=True):
+        if valor not in self._chips:
+            valor = next(iter(self._chips), None)
+        cambio = valor != self.valor
+        self.valor = valor
+        for clave, (caja, etiqueta) in self._chips.items():
+            activo = clave == valor
+            caja.md_bg_color = AZUL if activo else BLANCO
+            etiqueta.text_color = BLANCO if activo else GRIS_TEXTO
+            etiqueta.bold = activo
+        if notificar and cambio:
+            self.al_cambiar(valor)
 
 
 # ---------- campos y botones ----------

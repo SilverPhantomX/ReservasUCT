@@ -15,6 +15,7 @@ from views.calendario import Calendario
 from views.formulario import FormularioScreen
 from views.confirmacion_reserva import ConfirmacionReservaScreen
 from views.reserva_view import ReservaScreen
+from views.detalle_reserva import DetalleReservaScreen
 from views.perfil_view import PerfilView
 from views.barra_navegacion import BarraNavegacion
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -48,6 +49,7 @@ class MiApp(MDApp):
         sm.add_widget(FormularioScreen(name='formulario'))
         sm.add_widget(ConfirmacionReservaScreen(name='confirmacion_reserva'))
         sm.add_widget(ReservaScreen(name='reservas'))
+        sm.add_widget(DetalleReservaScreen(name='detalle_reserva'))
         sm.add_widget(PerfilView(name='perfil'))
         sm.current = 'carga'
         self.sm = sm

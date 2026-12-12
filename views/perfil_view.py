@@ -157,6 +157,8 @@ class PerfilView(MDScreen):
         # Se borran los datos del usuario anterior antes de volver al login
         self.limpiar()
         self.manager.get_screen("inicio").limpiar()
+        self.manager.get_screen("reservas").limpiar()
+        self.manager.get_screen("detalle_reserva").limpiar()
         self.manager.current = "login"
 
     def limpiar(self):

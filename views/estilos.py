@@ -22,3 +22,14 @@ GRIS_SUAVE = get_color_from_hex("#f2f2f2")   # fondo de tarjetas inactivas (hist
 
 ALTO_BARRA = dp(64)
 ANCHO_MAXIMO = dp(480)   # ancho máximo del contenido en pantallas grandes
+
+# Color de cada estado de reserva (clave normalizada: sin tildes, en minúsculas)
+COLOR_ESTADO = {
+    "pendiente": NARANJO,
+    "confirmada": VERDE,
+    "cancelada": GUINDA,
+    "rechazada": GUINDA,
+    "finalizada": GRIS_TEXTO,
+    "expirada": GRIS_TEXTO,
+    "no_asistio": NARANJO,
+}
