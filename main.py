@@ -25,6 +25,7 @@ from views.detalle_establecimiento import DetalleEstablecimientoScreen
 from views.calendario import Calendario
 from views.formulario import FormularioScreen
 from views.confirmacion_reserva import ConfirmacionReservaScreen
+from views.compatibilidad_android import configurar_graficos
 from views.reserva_view import ReservaScreen
 from views.detalle_reserva import DetalleReservaScreen
 from views.diagnostico import DiagnosticoScreen
@@ -40,6 +41,7 @@ if platform in ("win", "linux", "macosx"):
 
 class MiApp(MDApp):
     def build(self):
+        configurar_graficos()
         self.title = 'Turtly'
         self.icon = LOGO
         self.theme_cls.primary_palette = "Lightseagreen"   # diálogos y campos con el tono de Turtly

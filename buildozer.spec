@@ -42,11 +42,14 @@ android.debug_artifact = apk
 
 # Seguridad
 android.allow_backup = False
+android.add_resources = android_build/network_security.xml:xml/turtly_network.xml
+android.extra_manifest_application_arguments = android_build/application_attributes.xml
 
 p4a.bootstrap = sdl2
 p4a.branch = v2026.05.09
 p4a.commit = 58d21141f17c889bf8585f5665921d72028f8831
 p4a.source_dir = .buildozer/p4a-turtly
+p4a.hook = android_build/hook.py
 
 [buildozer]
 
