@@ -117,8 +117,8 @@ jobs:
           def useCentralMirror = { repositories ->
               repositories.withType(MavenArtifactRepository).matching {
                   it.name == ArtifactRepositoryContainer.DEFAULT_MAVEN_CENTRAL_REPO_NAME
-              }.configureEach {
-                  setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+              }.configureEach { repository ->
+                  repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
               }
           }
           gradle.beforeProject { project -> useCentralMirror(project.buildscript.repositories) }
