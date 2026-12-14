@@ -107,6 +107,23 @@ jobs:
           with ruta.open("w", encoding="utf-8") as archivo:
               config.write(archivo)
           PYTHON
+          # Los runners pueden recibir HTTP 429 de Maven Central.
+          gradle_init="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$gradle_init"
+          cat > "$gradle_init/maven-central-mirror.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.ArtifactRepositoryContainer
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def useCentralMirror = { repositories ->
+              repositories.withType(MavenArtifactRepository).matching {
+                  it.name == ArtifactRepositoryContainer.DEFAULT_MAVEN_CENTRAL_REPO_NAME
+              }.configureEach {
+                  setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+              }
+          }
+          gradle.beforeProject { project -> useCentralMirror(project.buildscript.repositories) }
+          gradle.afterProject { project -> useCentralMirror(project.repositories) }
+          GRADLE
           buildozer -v android debug 2>&1 | tee artifacts/build.log
 
       - name: Verificar firma y manifiesto
