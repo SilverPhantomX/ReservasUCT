@@ -3,6 +3,7 @@ Widgets reutilizables de la interfaz (solo presentación, sin lógica de negocio
 Así cada pantalla arma su vista con las mismas piezas y el estilo queda en un solo lugar.
 """
 from kivy.metrics import dp
+from kivy.core.text import Label as MedidorTexto
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.image import Image
 from kivy.uix.modalview import ModalView
@@ -60,11 +61,19 @@ def icono_grande(icono, tamano=70):
                         theme_font_size="Custom", font_size=dp(tamano))
 
 
-def tarjeta(*widgets, color=AZUL_SUAVE):
-    """Recuadro con fondo suave y bordes redondeados. Es un MDBoxLayout (no un MDCard)
-    para que no reaccione al hacer clic: solo muestra información."""
-    card = MDBoxLayout(orientation="vertical", adaptive_height=True, padding=dp(16), spacing=dp(8),
-                       md_bg_color=color, radius=[dp(14)], line_color=BORDE)
+class TarjetaPulsable(ButtonBehavior, MDBoxLayout):
+    def on_state(self, _, estado):
+        self.md_bg_color = BORDE if estado == "down" else self.color_base
+
+
+def tarjeta(*widgets, color=AZUL_SUAVE, accion=None):
+    """Recuadro de presentación con una acción opcional sobre toda su superficie."""
+    tipo = TarjetaPulsable if accion is not None else MDBoxLayout
+    card = tipo(orientation="vertical", adaptive_height=True, padding=dp(16), spacing=dp(8),
+                md_bg_color=color, radius=[dp(14)], line_color=BORDE)
+    if accion is not None:
+        card.color_base = color
+        card.bind(on_release=accion)
     for widget in widgets:
         card.add_widget(widget)
     return card
@@ -196,24 +205,73 @@ def visible_en_scroll(control, scroll):
 
 def boton_principal(texto, accion, icono=None):
     """Botón azul relleno de ancho completo (acción principal de la pantalla)."""
-    partes = []
-    if icono:
-        partes.append(MDButtonIcon(icon=icono, theme_icon_color="Custom", icon_color=BLANCO))
-    partes.append(MDButtonText(text=texto, theme_text_color="Custom", text_color=BLANCO,
-                               pos_hint={"center_x": 0.5, "center_y": 0.5}))
-    return MDButton(*partes, style="filled", theme_bg_color="Custom", md_bg_color=AZUL,
-                    theme_width="Custom", size_hint_x=1, on_release=accion)
+    return BotonAncho(texto, AZUL, accion, icono, relleno=True)
+
+
+class BotonAncho(MDButton):
+    """Botón de ancho flexible con altura fija para los contenedores adaptativos."""
+
+    def __init__(self, texto, color, accion, icono=None, *, relleno=False, **kwargs):
+        color_contenido = BLANCO if relleno else color
+        self.etiqueta = MDButtonText(
+            text=texto, theme_text_color="Custom", text_color=color_contenido,
+            adaptive_size=False, adaptive_width=False, adaptive_height=True,
+            size_hint=(None, None), halign="center", shorten=True,
+            shorten_from="right", max_lines=1,
+        )
+        self.icono = MDButtonIcon(
+            icon=icono, theme_icon_color="Custom", icon_color=color_contenido,
+        ) if icono else None
+        partes = (self.icono, self.etiqueta) if self.icono else (self.etiqueta,)
+        self.color_accion = color
+        sin_fondo = (0, 0, 0, 0)
+        super().__init__(
+            *partes, style="filled" if relleno else "outlined",
+            theme_width="Custom", theme_height="Custom", size_hint=(1, None), height=dp(48),
+            theme_bg_color="Custom", md_bg_color=color if relleno else sin_fondo,
+            theme_line_color="Custom", line_color=sin_fondo if relleno else color,
+            on_release=accion, **kwargs,
+        )
+        self.bind(width=self.adjust_pos, state=self.actualizar_color, disabled=self.actualizar_color)
+        if self.icono:
+            self.etiqueta.bind(text=self.adjust_pos, font_size=self.adjust_pos, font_name=self.adjust_pos)
+        self.adjust_pos()
+        self.actualizar_color()
+
+    def adjust_pos(self, *_):
+        margen = dp(12)
+        ancho = max(0, self.width - margen * 2)
+        izquierda = margen
+        if self.icono:
+            espacio_icono = self.icono.width + dp(8)
+            medidor = MedidorTexto(font_size=self.etiqueta.font_size, font_name=self.etiqueta.font_name)
+            ancho_texto = medidor.get_extents(self.etiqueta.text)[0] + dp(2)
+            ancho = min(max(0, ancho - espacio_icono), ancho_texto)
+            self.icono.x = max(margen, (self.width - ancho - espacio_icono) / 2)
+            izquierda = self.icono.x + espacio_icono
+        self.etiqueta.x = izquierda
+        self.etiqueta.width = ancho
+        self.etiqueta.text_size = (ancho, None)
+
+    def actualizar_color(self, *_):
+        pulsado = self.state == "down" and not self.disabled
+        rojo, verde, azul, alfa = self.color_accion
+        if self.disabled:
+            self.etiqueta.disabled_color = GRIS_TEXTO
+            if self.icono:
+                self.icono.disabled_color = GRIS_TEXTO
+        if self.style == "filled":
+            self.md_bg_color = BORDE if self.disabled else (
+                (rojo * 0.85, verde * 0.85, azul * 0.85, alfa) if pulsado else self.color_accion
+            )
+        else:
+            self.line_color = (*GRIS_TEXTO[:3], 0.42) if self.disabled else self.color_accion
+            self.md_bg_color = (rojo, verde, azul, 0.12 if pulsado else 0)
 
 
 def boton_contorno(texto, color, accion, icono=None):
     """Botón de ancho completo solo con borde (acción secundaria)."""
-    partes = []
-    if icono:
-        partes.append(MDButtonIcon(icon=icono, theme_icon_color="Custom", icon_color=color))
-    partes.append(MDButtonText(text=texto, theme_text_color="Custom", text_color=color,
-                               pos_hint={"center_x": 0.5, "center_y": 0.5}))
-    return MDButton(*partes, style="outlined", theme_width="Custom", size_hint_x=1,
-                    theme_line_color="Custom", line_color=color, on_release=accion)
+    return BotonAncho(texto, color, accion, icono)
 
 
 def boton_enlace(texto, accion):

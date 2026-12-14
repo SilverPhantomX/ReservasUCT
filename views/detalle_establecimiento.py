@@ -1,5 +1,6 @@
 from kivy.metrics import dp
 from kivy.uix.image import AsyncImage
+from views.portada import Portada, url_portada
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDIconButton
@@ -273,16 +274,8 @@ class DetalleEstablecimientoScreen(MDScreen):
             ))
 
         # Imagen principal / portada
-        portada = next((img.get("imagen_url") for img in self.imagenes if img.get("es_portada")), None)
-        if not portada and self.imagenes:
-            portada = self.imagenes[0].get("imagen_url")
-        if not portada:
-            portada = est.get("logo_url")
-
-        if portada and str(portada).startswith(("http://", "https://")):
-            self.contenido.add_widget(
-                AsyncImage(source=portada, size_hint_y=None, height=dp(180))
-            )
+        portada = url_portada(self.imagenes)
+        self.contenido.add_widget(Portada(url=portada, size_hint_y=None, height=dp(180)))
 
         # Galería adicional si hay más imágenes
         extras = [

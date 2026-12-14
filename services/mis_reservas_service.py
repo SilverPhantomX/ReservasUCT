@@ -12,7 +12,6 @@ import requests
 from services.api_client import extraer_detalle_error
 from services.reserva_service import (
     formatear_fecha_hora_iso,
-    formatear_hora_iso,
     formatear_precio,
     parsear_iso_local,
 )
@@ -130,7 +129,9 @@ def resumir_reserva(reserva):
     try:
         inicio = parsear_iso_local(reserva["fecha_inicio"], zona)
         fecha = inicio.strftime("%d/%m/%Y")
-        horario = f"{inicio.strftime('%H:%M')} - {formatear_hora_iso(reserva['fecha_termino'], zona)}"
+        termino = parsear_iso_local(reserva["fecha_termino"], zona)
+        fin = f"{termino:%H:%M}" if termino.date() == inicio.date() else f"{termino:%d/%m/%Y %H:%M}"
+        horario = f"{inicio:%H:%M} – {fin}"
     except (KeyError, TypeError, ValueError, AttributeError):
         fecha, horario = "Fecha no disponible", ""
     nombre_recurso = rec.get("nombre") or ""

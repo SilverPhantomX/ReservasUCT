@@ -11,7 +11,8 @@ PESTANA_DE = {'inicio': 'inicio', 'detalle_establecimiento': 'inicio',
 
 class Pestana(ButtonBehavior, MDBoxLayout):
     """Botón de la barra: ícono arriba y texto pequeño abajo, para que quepa en pantallas angostas."""
-    pass
+    def on_state(self, _, estado):
+        self.md_bg_color = BORDE if estado == "down" else BLANCO
 
 
 class BarraNavegacion(MDBoxLayout):

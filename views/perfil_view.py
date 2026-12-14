@@ -5,6 +5,7 @@ from kivymd.uix.scrollview import MDScrollView
 from kivy.metrics import dp
 from kivymd.app import MDApp
 from services.perfil_service import obtener_perfil
+from services.fechas import mostrar_fecha_hora
 from views.componentes import (banner, icono_grande, tarjeta, fila_dato, indicador, boton_contorno, boton_enlace,
                                ajustar_ancho, ejecutar_con_carga, mostrar_dialogo)
 from views.estilos import GUINDA, GRIS_TEXTO, BLANCO, FONDO, VERDE, NARANJO
@@ -122,8 +123,9 @@ class PerfilView(MDScreen):
         self.lbl_nombre.text = usuario.get("nombre", "")
         self.lbl_correo.text = usuario.get("correo", "")
         self.lbl_estado.text = "Activa" if usuario.get("activo") else "Inactiva"
-        fecha = str(usuario.get("fecha_registro", ""))[:10]   # AAAA-MM-DD
-        self.lbl_registro.text = "/".join(reversed(fecha.split("-")))  # DD/MM/AAAA
+        self.lbl_registro.text = mostrar_fecha_hora(
+            usuario.get("fecha_registro"), formato="%d/%m/%Y", dispositivo=True,
+        )
         self.lbl_total.text = f"Total: {resumen['total']} · Próximas: {resumen['proximas']}"
         for clave, numero in self.lbl_estados.items():
             numero.text = str(resumen.get(clave, 0))

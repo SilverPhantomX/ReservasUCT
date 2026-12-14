@@ -395,7 +395,7 @@ class FormularioScreen(MDScreen):
         if self.horario_seleccionado:
             ini = formatear_hora_iso(self.horario_seleccionado["fecha_inicio"], zona)
             fin = formatear_hora_iso(self.horario_seleccionado["fecha_termino"], zona)
-            self.txt_horario.text = f"Horario: {ini} - {fin}"
+            self.txt_horario.text = f"Horario: {ini} – {fin}"
             self.btn_horario.disabled = False
         elif horarios:
             self.txt_horario.text = "Seleccionar horario disponible"
@@ -550,7 +550,7 @@ class FormularioScreen(MDScreen):
         for h in horarios:
             ini = formatear_hora_iso(h["fecha_inicio"], zona)
             fin = formatear_hora_iso(h["fecha_termino"], zona)
-            etiqueta = f"{ini} - {fin}"
+            etiqueta = f"{ini} – {fin}"
             if modo == "automatica":
                 cupos = h.get("cantidad_recursos_disponibles", 0)
                 etiqueta += f" ({cupos} disp.)"
@@ -628,7 +628,7 @@ class FormularioScreen(MDScreen):
             f"Servicio: {self.servicio_actual.get('nombre', '')}\n"
             f"Recurso: {recurso_texto}\n"
             f"Fecha: {formatear_fecha_legible(self.fecha_seleccionada)}\n"
-            f"Horario: {ini} - {fin}\n"
+            f"Horario: {ini} – {fin}\n"
             f"Personas: {self.cantidad_personas}\n"
             f"Precio: {precio}"
         )

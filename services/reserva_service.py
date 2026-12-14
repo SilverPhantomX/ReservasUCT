@@ -1,50 +1,31 @@
-from datetime import datetime, date
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime
 import requests
 
 from services.api_client import APIClient, extraer_detalle_error
+from services.fechas import fecha_local, mostrar_fecha, mostrar_fecha_hora, zona_iana
 
 
 def fecha_hoy_zona(zona_horaria=None):
     """Devuelve la fecha actual en la zona horaria del establecimiento (o local como respaldo)."""
-    if zona_horaria:
-        try:
-            return datetime.now(ZoneInfo(zona_horaria)).date()
-        except (ZoneInfoNotFoundError, ValueError):
-            pass
-    return datetime.now().date()
+    return datetime.now(zona_iana(zona_horaria)).date()
 
 
 def parsear_iso_local(fecha_iso, zona_horaria=None, tz_respaldo=None):
     """Convierte un timestamp ISO en datetime con la zona o desplazamiento local."""
-    dt = datetime.fromisoformat(fecha_iso.replace("Z", "+00:00"))
-    if zona_horaria:
-        try:
-            return dt.astimezone(ZoneInfo(zona_horaria))
-        except (ZoneInfoNotFoundError, ValueError):
-            pass
-    if tz_respaldo is not None:
-        return dt.astimezone(tz_respaldo)
-    return dt
+    return fecha_local(fecha_iso, zona_iana(zona_horaria) or tz_respaldo)
 
 
 def formatear_hora_iso(fecha_iso, zona_horaria=None, tz_respaldo=None):
-    return parsear_iso_local(fecha_iso, zona_horaria, tz_respaldo).strftime("%H:%M")
+    return mostrar_fecha_hora(fecha_iso, zona_iana(zona_horaria) or tz_respaldo, formato="%H:%M")
 
 
 def formatear_fecha_hora_iso(fecha_iso, zona_horaria=None, tz_respaldo=None):
-    return parsear_iso_local(fecha_iso, zona_horaria, tz_respaldo).strftime("%d/%m/%Y %H:%M")
+    return mostrar_fecha_hora(fecha_iso, zona_iana(zona_horaria) or tz_respaldo)
 
 
 def formatear_fecha_legible(fecha_valor):
     """Convierte 'YYYY-MM-DD' o date a 'DD/MM/YYYY'."""
-    if isinstance(fecha_valor, date):
-        return fecha_valor.strftime("%d/%m/%Y")
-    if isinstance(fecha_valor, str) and "-" in fecha_valor:
-        partes = fecha_valor[:10].split("-")
-        if len(partes) == 3:
-            return f"{partes[2]}/{partes[1]}/{partes[0]}"
-    return str(fecha_valor or "")
+    return mostrar_fecha(fecha_valor)
 
 
 def formatear_precio(precio, moneda="CLP"):

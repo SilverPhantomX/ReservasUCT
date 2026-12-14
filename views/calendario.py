@@ -401,7 +401,7 @@ class Calendario(MDScreen):
             inicio = formatear_hora_iso(horario["fecha_inicio"], zona)
             termino = formatear_hora_iso(horario["fecha_termino"], zona)
             cupos = horario.get("cantidad_recursos_disponibles", 0)
-            etiqueta = f"{inicio} - {termino}"
+            etiqueta = f"{inicio} – {termino}"
             if modo == "automatica":
                 etiqueta += f"  ({cupos} disponible{'s' if cupos != 1 else ''})"
             boton = boton_contorno(

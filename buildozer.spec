@@ -17,7 +17,7 @@ source.exclude_patterns = data/usuarios.json,data/sesion.json,data/reservas.json
 requirements = python3==3.14.2,hostpython3==3.14.2,kivy==2.3.2,kivymd==2.0.0,pillow,materialyoucolor==3.0.3,materialshapes==0.3,pycairo,exceptiongroup,asyncgui==0.6.3,asynckivy==0.6.4,android,pyjnius,requests==2.34.2,certifi,charset-normalizer,idna,urllib3,tzdata==2026.6
 
 # Configuracion visual
-orientation = portrait
+orientation = all
 fullscreen = 0
 
 # Permisos

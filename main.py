@@ -19,6 +19,7 @@ from services.remote_config import ConfiguracionRemota
 from services.sesion import Sesion
 from services.tareas import ejecutar_tarea
 from views.login import LoginScreen
+from views.area_android import preparar_area_android
 from views.registro import RegistroScreen
 from views.inicio import InicioScreen
 from views.detalle_establecimiento import DetalleEstablecimientoScreen
@@ -85,12 +86,15 @@ class MiApp(MDApp):
         return raiz
 
     def on_start(self):
+        self.area_android = preparar_area_android(self.root)
         self.analitica.iniciar_sesion()
         formulario = self.sm.get_screen("formulario")
         self.sondeo_configuracion = Clock.schedule_interval(formulario.actualizar_configuracion, 0.5)
         Clock.schedule_once(self.restaurar_sesion, 0.5)
 
     def on_stop(self):
+        if self.area_android is not None:
+            self.area_android.cancel()
         self.sondeo_configuracion.cancel()
         self.analitica.cerrar()
         cerrar_logging()

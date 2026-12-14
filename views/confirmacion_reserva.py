@@ -205,7 +205,7 @@ class ConfirmacionReservaScreen(MDScreen):
             fila_icono("room-service-outline", srv_info.get("nombre", "Servicio")),
             fila_icono("door-open", nombre_recurso),
             fila_icono("calendar-outline", f"Fecha: {fecha_texto}"),
-            fila_icono("clock-outline", f"Horario: {hora_inicio} - {hora_termino}"),
+            fila_icono("clock-outline", f"Horario: {hora_inicio} – {hora_termino}"),
             fila_icono(
                 "account-group-outline",
                 f"Personas: {reserva.get('cantidad_personas', 1)}",
