@@ -220,6 +220,9 @@ class Sesion:
             datos=datos,
             **kwargs
         )
+
+    def patch(self, endpoint, datos=None, **kwargs):
+        return self.solicitud_autenticada(self.api.patch, endpoint, datos=datos, **kwargs)
         
     def restaurar(self):
 

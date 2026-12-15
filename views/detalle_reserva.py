@@ -6,6 +6,7 @@ from kivymd.uix.label import MDIcon, MDLabel
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 
+from services.logging_seguro import registrar_error_tarea
 from services.mis_reservas_service import (
     cancelar_reserva,
     etiqueta_estado,
@@ -95,7 +96,7 @@ class DetalleReservaScreen(MDScreen):
         self.actualizar(silencioso=True)
 
     def actualizar(self, silencioso=True):
-        if not self.reserva or not self.reserva.get("id_reserva"):
+        if self.cancelando or not self.reserva or not self.reserva.get("id_reserva"):
             return
         self._version += 1
         version = self._version
@@ -208,7 +209,8 @@ class DetalleReservaScreen(MDScreen):
     # ---------- cancelación ----------
 
     def preguntar_cancelar(self, *args):
-        if self.cancelando or not self.reserva:
+        sesion = MDApp.get_running_app().sesion
+        if self.cancelando or not self.reserva or not sesion.esta_activa() or not puede_cancelar(self.reserva):
             return
         datos = resumir_reserva(self.reserva)
         mostrar_dialogo(
@@ -219,38 +221,61 @@ class DetalleReservaScreen(MDScreen):
         )
 
     def cancelar(self):
-        if self.cancelando or not self.reserva or not MDApp.get_running_app().sesion.esta_activa():
+        app = MDApp.get_running_app()
+        sesion = app.sesion
+        if self.cancelando or not self.reserva or not sesion.esta_activa() or not puede_cancelar(self.reserva):
             return
         self.cancelando = True
-        sesion = MDApp.get_running_app().sesion
+        self._version += 1
+        cuenta = getattr(sesion, "identidad", None)
         id_reserva = self.reserva["id_reserva"]
-        ejecutar_con_carga(lambda: cancelar_reserva(sesion, id_reserva), self._al_cancelar,
-                           self._al_error_cancelar, "Cancelando reserva...")
 
-    def _al_cancelar(self, resultado):
+        def cancelar_y_actualizar():
+            resultado = cancelar_reserva(sesion, id_reserva)
+            _, actualizada, _ = resultado
+            if actualizada:
+                try:
+                    app.catalogo.invalidar_disponibilidad_cancelada(actualizada)
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    registrar_error_tarea(error)
+            return resultado
+
+        ejecutar_con_carga(
+            cancelar_y_actualizar,
+            lambda resultado: self._al_cancelar(sesion, cuenta, id_reserva, resultado),
+            lambda mensaje: self._al_cancelar(sesion, cuenta, id_reserva, ([mensaje], None, False)),
+            "Cancelando reserva...",
+        )
+
+    def _al_cancelar(self, sesion, cuenta, id_reserva, resultado):
+        app = MDApp.get_running_app()
+        identidad = getattr(sesion, "identidad", None)
+        if app.sesion is not sesion or identidad != cuenta:
+            if resultado[2] and app.sesion is sesion and identidad is None and self.manager.current == self.name:
+                self._sesion_expirada()
+            return
         self.cancelando = False
-        errores, _, sesion_expirada = resultado
+        errores, actualizada, sesion_expirada = resultado
+        mismo_detalle = self.reserva is not None and self.reserva.get("id_reserva") == id_reserva
+        visible = mismo_detalle and self.manager.current == self.name
         if sesion_expirada:
-            self._sesion_expirada()
+            if visible:
+                self._sesion_expirada()
             return
         if errores:
-            mostrar_dialogo("No se pudo cancelar", "\n".join(errores))
+            if visible:
+                mostrar_dialogo("No se pudo cancelar", "\n".join(errores))
             return
-        id_reserva = self.reserva.get("id_reserva")
-        self.reserva["estado"] = "Cancelada"
-        self._version += 1
-        # Se actualiza el listado y el resumen del perfil, y se vuelve a Mis reservas.
-        try:
-            self.manager.get_screen("perfil").cargado = False
-        except Exception:
-            pass
-        self.manager.get_screen("reservas").marcar_cancelada(id_reserva)
-        self.manager.current = "reservas"
-        mostrar_dialogo("Reserva cancelada", "Tu reserva fue cancelada correctamente.")
-
-    def _al_error_cancelar(self, mensaje):
-        self.cancelando = False
-        mostrar_dialogo("No se pudo cancelar", mensaje)
+        if mismo_detalle:
+            self._version += 1
+            self.reserva = {**self.reserva, **actualizada}
+            self._renderizar()
+        self.manager.get_screen("perfil").cargado = False
+        self.manager.get_screen("calendario").actualizar_reserva_cancelada(actualizada)
+        self.manager.get_screen("reservas").marcar_cancelada(actualizada)
+        if visible:
+            self.manager.current = "reservas"
+            mostrar_dialogo("Reserva cancelada", "Tu reserva fue cancelada correctamente.")
 
     # ---------- navegación ----------
 

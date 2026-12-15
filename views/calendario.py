@@ -197,6 +197,14 @@ class Calendario(MDScreen):
         self._version += 1
         self.cargando = False
 
+    def actualizar_reserva_cancelada(self, reserva):
+        establecimiento = (reserva.get("establecimiento") or {}).get("id_establecimiento")
+        if self._tiene_contexto() and self.establecimiento.get("id_establecimiento") != establecimiento:
+            return
+        self._version += 1
+        if self.manager.current == self.name:
+            self.recargar_fechas()
+
     def cambiar_conexion(self, offline):
         formulario = self.manager.get_screen("formulario")
         self.offline = offline

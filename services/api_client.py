@@ -42,6 +42,9 @@ class APIClient:
     def post(self, endpoint, datos=None, **kwargs):
         return self._enviar("POST", endpoint, json=datos, **kwargs)
 
+    def patch(self, endpoint, datos=None, **kwargs):
+        return self._enviar("PATCH", endpoint, json=datos, **kwargs)
+
     def _enviar(self, metodo, endpoint, **kwargs):
         url = f"{self.base_url}{endpoint}"
         try:
@@ -62,6 +65,8 @@ def extraer_detalle_error(respuesta, defecto):
     try:
         cuerpo = respuesta.json()
     except ValueError:
+        return defecto
+    if not isinstance(cuerpo, dict):
         return defecto
     detalle = cuerpo.get("detail")
     if isinstance(detalle, str) and detalle.strip():

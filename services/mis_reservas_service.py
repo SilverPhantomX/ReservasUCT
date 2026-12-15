@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import requests
 
 from services.api_client import extraer_detalle_error
+from services.logging_seguro import logger
 from services.reserva_service import (
     formatear_fecha_hora_iso,
     formatear_precio,
@@ -19,7 +20,7 @@ from services.reserva_service import (
 # ---------- rutas del backend ----------
 RUTA_MIS_RESERVAS = "/reservas/mis-reservas"
 RUTA_DETALLE_RESERVA = "/reservas/mis-reservas/{id_reserva}"
-RUTA_CANCELAR_RESERVA = "/reservas/mis-reservas/{id_reserva}/cancelar"   # POST
+RUTA_CANCELAR_RESERVA = RUTA_DETALLE_RESERVA + "/cancelar"
 
 TAMANO_PAGINA = 20      # tamaño de página habitual del backend (el mismo que usa /establecimientos)
 MAX_PAGINAS = 10        # tope de seguridad al pedir todas las reservas
@@ -27,6 +28,16 @@ MAX_PAGINAS = 10        # tope de seguridad al pedir todas las reservas
 MSG_SESION = "Tu sesión expiró. Vuelve a iniciar sesión."
 MSG_TIMEOUT = "El servidor tardó demasiado en responder."
 MSG_CONEXION = "No se pudo conectar con el servidor."
+MSG_CANCELAR = "No se pudo cancelar la reserva. Intenta nuevamente."
+RESTRICCIONES_CANCELACION = {
+    "La reserva ya tiene un ingreso registrado",
+    "La reserva no se puede cancelar en su estado actual",
+    "La reserva ha expirado",
+    "La reserva ya comenzó",
+    "Configuración no disponible",
+    "El establecimiento no permite cancelaciones",
+    "Se superó el plazo permitido para cancelar",
+}
 
 # ---------- estados ----------
 ESTADOS_ACTIVOS = ("pendiente", "confirmada")
@@ -223,20 +234,45 @@ def obtener_reserva(sesion, id_reserva):
         return [MSG_CONEXION], None, False
 
 
-def cancelar_reserva(sesion, id_reserva):
+def detalle_cancelado(respuesta, id_reserva):
+    if respuesta is not None and respuesta.status_code == 200:
+        try:
+            reserva = respuesta.json()
+        except ValueError:
+            return None
+        if (isinstance(reserva, dict) and reserva.get("id_reserva") == id_reserva
+                and reserva.get("estado") == "Cancelada"):
+            return reserva
+    return None
+
+
+def cancelar_reserva(sesion, id_reserva, *, motivo=None):
     """Solicita la cancelación. Devuelve (errores, reserva_actualizada_o_None, sesion_expirada)."""
+    if getattr(sesion, "acceso_local", lambda: False)() or getattr(sesion, "sin_api", False) is True:
+        return ["Conéctate a Internet para cancelar la reserva."], None, False
     try:
-        respuesta = sesion.post(RUTA_CANCELAR_RESERVA.format(id_reserva=id_reserva))
-        if respuesta is not None and respuesta.status_code in (200, 201, 204):
-            try:
-                cuerpo = respuesta.json()
-            except ValueError:
-                cuerpo = None
-            return [], cuerpo if isinstance(cuerpo, dict) and cuerpo.get("id_reserva") else None, False
-        if respuesta is not None and respuesta.status_code == 404:
-            return ["No se encontró la reserva."], None, False
-        errores, expirada = _fallo_comun(respuesta, "No se pudo cancelar la reserva.")
-        return errores, None, expirada
+        datos = {"motivo_cancelacion": motivo} if motivo is not None else {}
+        respuesta = sesion.patch(RUTA_CANCELAR_RESERVA.format(id_reserva=id_reserva), datos=datos)
+        if respuesta is None or respuesta.status_code == 401:
+            return [MSG_SESION], None, True
+        estado = respuesta.status_code
+        if estado == 200:
+            reserva = detalle_cancelado(respuesta, id_reserva)
+            if reserva is not None:
+                return [], reserva, False
+            logger.warning("Cancelación HTTP PATCH area=reservas error=respuesta_invalida")
+            return ["No se pudo verificar la cancelación. Actualiza el detalle de la reserva."], None, False
+        if estado == 409:
+            detalle = extraer_detalle_error(respuesta, MSG_CANCELAR)
+            mensaje = detalle if detalle in RESTRICCIONES_CANCELACION else "La reserva no admite la cancelación en este momento."
+            return [mensaje], None, False
+        mensajes = {
+            403: "No tienes permiso para cancelar esta reserva.",
+            404: "No se encontró la reserva.",
+            422: "Los datos de la cancelación no son válidos.",
+            429: "Demasiados intentos. Espera un momento e intenta nuevamente.",
+        }
+        return [mensajes.get(estado, MSG_CANCELAR)], None, False
     except requests.exceptions.Timeout:
         return [MSG_TIMEOUT], None, False
     except requests.exceptions.RequestException:

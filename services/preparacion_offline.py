@@ -139,9 +139,25 @@ class Preparador:
                 completo = False
             with self.lock:
                 self.actual = None
-                if not completo:
+                if not completo and elegible not in self.pendientes:
                     self.pendientes[elegible] = pendiente
                     self.demoras[elegible] = ahora() + BACKOFF
+
+    def invalidar_dias(self, sitio, dias):
+        if not self.archivo(sitio).ruta.exists():
+            return
+
+        def quitar(plan):
+            plan["dias"] = {dia: datos for dia, datos in plan.get("dias", {}).items() if dia not in dias}
+            plan["revision_disponibilidad"] = plan.get("revision_disponibilidad", 0) + 1
+            plan["pendiente"] = True
+            return plan
+
+        if self.guardar(sitio, quitar):
+            with self.lock:
+                self.pendientes.setdefault(sitio, None)
+                self.demoras.pop(sitio, None)
+            self.reanudar()
 
     def guardar(self, sitio, transformar):
         with self.escritura:
@@ -169,6 +185,7 @@ class Preparador:
         with self.lock:
             self.zonas_no_disponibles.discard(sitio)
         anterior = self.leer(sitio)
+        revision = anterior.get("revision_disponibilidad", 0)
         if not anterior and self.raiz.exists() and sum(1 for _ in self.raiz.glob("establecimiento_*.json")) >= MAX_SITIOS:
             return True
         servicios = [v for s in ficha.servicios[:MAX_SERVICIOS]
@@ -193,8 +210,18 @@ class Preparador:
         })
         plan = {"desde": desde, "hasta": hasta, "servicios": servicios, "firma": firma,
                 "modo": modo, "recursos": recursos, "dias": dias, "ficha": publica,
-                "limitado": len(ficha.servicios) > len(servicios), "pendiente": True}
-        if not self.guardar(sitio, lambda _: plan):
+                "limitado": len(ficha.servicios) > len(servicios), "pendiente": True,
+                "revision_disponibilidad": revision}
+
+        def guardar_plan():
+            coincide = True
+            def reemplazar(previo):
+                nonlocal coincide
+                coincide = previo.get("revision_disponibilidad", 0) == revision
+                return plan if coincide else previo
+            return self.guardar(sitio, reemplazar) and coincide
+
+        if not guardar_plan():
             return False
 
         completo = True
@@ -213,7 +240,7 @@ class Preparador:
             else:
                 fallos = 0
                 registros[clave] = {"fecha": ahora().isoformat(timespec="seconds"), "datos": self.proyectar(datos)}
-                if not self.guardar(sitio, lambda _: plan):
+                if not guardar_plan():
                     return False
             return fallos < MAX_FALLOS_CONSECUTIVOS and not self.parar.wait(PAUSA)
 
@@ -238,7 +265,7 @@ class Preparador:
         if not completo:
             return False
         plan["pendiente"] = False
-        return self.guardar(sitio, lambda _: plan)
+        return guardar_plan()
 
     def estado(self, sitio):
         with self.lock:

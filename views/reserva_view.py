@@ -192,16 +192,24 @@ class ReservaScreen(MDScreen):
         self.lista.clear_widgets()
         self.solicitudes_visibles.clear_widgets()
 
-    def marcar_cancelada(self, id_reserva):
-        """Refleja de inmediato una cancelación hecha desde el detalle (luego se recarga del backend)."""
-        for reserva in self.reservas:
-            if reserva.get("id_reserva") == id_reserva:
-                reserva["estado"] = "Cancelada"
-        if self.cargado:
-            self._separar()
-            self._actualizar_pestanas()
-            self._preparar_estados()
-            self._pintar_lista()
+    def marcar_cancelada(self, cancelada):
+        """Mueve de inmediato la reserva confirmada por la API al historial."""
+        self._version += 1
+        self.cargando = False
+        identificador = cancelada["id_reserva"]
+        for indice, reserva in enumerate(self.reservas):
+            if reserva.get("id_reserva") == identificador:
+                self.reservas[indice] = {**reserva, **cancelada}
+                break
+        else:
+            self.reservas.append(cancelada)
+        self.cargado = True
+        self._separar()
+        self._actualizar_pestanas()
+        self._preparar_estados()
+        self._pintar_lista()
+        if self.manager.current == self.name:
+            self.cargar()
 
     # ---------- filtros ----------
 

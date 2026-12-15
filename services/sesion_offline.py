@@ -223,6 +223,48 @@ class SesionOffline(Sesion):
                 self._registrar_consulta(endpoint, kwargs.get("params"), respuesta)
             return respuesta
 
+    def patch(self, endpoint, datos=None, **kwargs):
+        with self._lock:
+            respuesta = super().patch(endpoint, datos=datos, **kwargs)
+            cancelacion = re.fullmatch(r"/reservas/mis-reservas/([1-9][0-9]*)/cancelar", endpoint)
+            if cancelacion and self.identidad is not None:
+                from services.mis_reservas_service import detalle_cancelado
+
+                reserva = detalle_cancelado(respuesta, int(cancelacion[1]))
+                if reserva is not None:
+                    self._guardar_cancelacion(reserva)
+            return respuesta
+
+    def _guardar_cancelacion(self, reserva):
+        base = "/reservas/mis-reservas"
+        identificador = reserva["id_reserva"]
+        detalle = f"{base}/{identificador}"
+        clave_detalle = json.dumps([detalle, {}], sort_keys=True)
+        copia = proyectar(reserva)
+
+        def actualizar(consultas):
+            for clave, consulta in tuple(consultas.items()):
+                if consulta["ruta"] == f"{base}/resumen":
+                    del consultas[clave]
+                elif consulta["ruta"] == base and isinstance(consulta["datos"], list):
+                    params = consulta["params"]
+                    admite = not params.get("solo_proximas") and params.get("estado") in (None, "Cancelada")
+                    consulta["datos"] = [
+                        fila if fila.get("id_reserva") != identificador else {**fila, **copia}
+                        for fila in consulta["datos"]
+                        if admite or fila.get("id_reserva") != identificador
+                    ]
+            consultas.pop(clave_detalle, None)
+            consultas[clave_detalle] = {"ruta": detalle, "params": {}, "datos": copia, "fecha": ahora().isoformat()}
+            while len(consultas) > 100:
+                del consultas[next(iter(consultas))]
+            return consultas
+
+        try:
+            self.archivo_cuenta("consultas.json").actualizar(actualizar)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError):
+            logger.warning("No se pudo actualizar la copia privada de la reserva cancelada")
+
     def _registrar_consulta(self, endpoint, parametros, respuesta):
         sitio = re.fullmatch(r"/establecimientos/([1-9][0-9]*)/(.+)", endpoint)
         if self.admin:

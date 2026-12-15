@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+from threading import Lock
 
 from requests.exceptions import ConnectionError, HTTPError, RequestException, SSLError, Timeout
 
@@ -90,6 +91,8 @@ class CatalogoService:
         self.consultas = ArchivoJSON(directorio, "disponibilidad_publica.json")
         self.portadas = PortadasLocales(Path(directorio) / "portadas")
         self.preparador = Preparador(directorio, proyectar_disponibilidad, self._ficha_para_reanudar)
+        self._lock_consultas = Lock()
+        self._revisiones_disponibilidad = {}
 
     def _ficha_para_reanudar(self, sitio):
         try:
@@ -227,6 +230,9 @@ class CatalogoService:
             if datos is not None:
                 return [], datos
             return ["No hay información guardada para esta selección."], None
+        sitio = argumentos[0]
+        with self._lock_consultas:
+            revision = self._revisiones_disponibilidad.get(sitio, 0)
         errores, datos = funcion(*argumentos)
         if not errores and str(argumentos[0]) in self.local.leer()["detalles"]:
             copia = proyectar_disponibilidad(datos)
@@ -235,8 +241,47 @@ class CatalogoService:
                 registros.pop(clave, None)
                 registros[clave] = {"fecha": ahora.isoformat(timespec="seconds"), "datos": copia}
                 return dict(list(registros.items())[-120:])
-            self.consultas.actualizar({}, guardar)
+            with self._lock_consultas:
+                if operacion != "horarios" or revision == self._revisiones_disponibilidad.get(sitio, 0):
+                    self.consultas.actualizar({}, guardar)
         return errores, datos
+
+    def invalidar_disponibilidad_cancelada(self, reserva):
+        establecimiento = reserva.get("establecimiento") or {}
+        sitio = reserva.get("id_establecimiento") or establecimiento.get("id_establecimiento")
+        zona = zona_iana(establecimiento.get("zona_horaria"))
+        try:
+            inicio = datetime.fromisoformat(reserva["fecha_inicio"])
+            termino = datetime.fromisoformat(reserva["fecha_termino"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if type(sitio) is not int or sitio <= 0 or not zona or inicio.utcoffset() is None or termino.utcoffset() is None:
+            return
+        primero = inicio.astimezone(zona).date()
+        ultimo = (termino.astimezone(timezone.utc) - timedelta(microseconds=1)).astimezone(zona).date()
+        dias = {(primero + timedelta(days=n)).isoformat() for n in range((ultimo - primero).days + 1)}
+        if not dias:
+            return
+
+        def quitar(registros):
+            if not isinstance(registros, dict):
+                return {}
+            restantes = {}
+            for clave, copia in registros.items():
+                try:
+                    operacion, lugar, _, fecha, *_ = json.loads(clave)
+                except (ValueError, TypeError):
+                    restantes[clave] = copia
+                    continue
+                if not (operacion == "horarios" and lugar == sitio and fecha in dias):
+                    restantes[clave] = copia
+            return restantes
+
+        with self._lock_consultas:
+            self._revisiones_disponibilidad[sitio] = self._revisiones_disponibilidad.get(sitio, 0) + 1
+            if self.consultas.ruta.exists():
+                self.consultas.actualizar({}, quitar)
+        self.preparador.invalidar_dias(sitio, dias)
 
     @staticmethod
     def _copia_consulta(registros, clave, ahora):
