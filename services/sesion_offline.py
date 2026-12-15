@@ -1,10 +1,12 @@
 """Acceso limitado, separado de la sesión que autoriza peticiones HTTP."""
 from datetime import datetime, timedelta, timezone
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+from threading import RLock
 
 from requests.exceptions import ConnectionError, SSLError, Timeout
 
@@ -66,7 +68,9 @@ class SesionOffline(Sesion):
         self.api = ClienteObservado()
         self.admin = admin
         self.raiz = Path(directorio)
-        self.marcador = ArchivoPrivado(self.raiz, "acceso_local.json", "sesion")
+        self._almacen_lock = RLock()
+        self._terminada = False
+        self.marcador = ArchivoPrivado(self.raiz, "acceso_local.json", "sesion", self.acceso_archivos)
         self.modo_offline = False
         self.perfil_local = None
         self.identidad = None
@@ -86,14 +90,26 @@ class SesionOffline(Sesion):
         return self.modo_offline and self.vence_local is not None and ahora() <= self.vence_local
 
     def esta_activa(self):
-        return not self.modo_offline and not self.sin_api and super().esta_activa()
+        return not self._terminada and not self.modo_offline and not self.sin_api and super().esta_activa()
 
     def archivo_cuenta(self, nombre):
         if self.identidad is None:
             raise ValueError("No hay una cuenta local")
         cuenta = str(self.identidad)
         origen = sha256(self.api.base_url.encode()).hexdigest()[:20]
-        return ArchivoPrivado(self.raiz / "cuentas" / origen / cuenta, nombre, f"{origen}/{cuenta}")
+        return ArchivoPrivado(self.raiz / "cuentas" / origen / cuenta, nombre, f"{origen}/{cuenta}",
+                              self.acceso_archivos)
+
+    @contextmanager
+    def acceso_archivos(self):
+        with self._almacen_lock:
+            if self._terminada:
+                raise ValueError("El almacenamiento de la sesión está cerrado")
+            yield
+
+    def detener(self):
+        with self._almacen_lock:
+            self._terminada = True
 
     def _huella(self):
         return sha256(f"{self.api.base_url}\n{self.refresh_token}".encode()).hexdigest()

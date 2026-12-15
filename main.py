@@ -108,6 +108,9 @@ class MiApp(MDApp):
         self.sondeo_offline = Clock.schedule_interval(lambda _: self.revisar_conexion(), 30)
 
     def on_stop(self):
+        detener = getattr(self.sesion, "detener", None)
+        if detener is not None:
+            detener()
         if self.area_android is not None:
             self.area_android.cancel()
         self.sondeo_configuracion.cancel()

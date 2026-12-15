@@ -1,6 +1,7 @@
 """JSON privado cifrado y autenticado por el sistema operativo."""
 import base64
 import json
+from contextlib import nullcontext
 from functools import lru_cache
 
 from kivy.utils import platform
@@ -58,9 +59,10 @@ def _android():
 
 
 class ArchivoPrivado:
-    def __init__(self, directorio, nombre, ambito):
+    def __init__(self, directorio, nombre, ambito, acceso=nullcontext):
         self.archivo = ArchivoJSON(directorio, nombre)
         self.ambito = f"{ambito}/{nombre}"
+        self.acceso = acceso
 
     def _abrir(self, envoltura):
         if not isinstance(envoltura, dict) or envoltura.get("v") != 1:
@@ -94,8 +96,9 @@ class ArchivoPrivado:
         return {"v": 1, "cifrado": cifrado}
 
     def leer(self):
-        datos = self.archivo.leer(INEXISTENTE, estricto=True)
-        return {} if datos is INEXISTENTE else self._abrir(datos)
+        with self.acceso():
+            datos = self.archivo.leer(INEXISTENTE, estricto=True)
+            return {} if datos is INEXISTENTE else self._abrir(datos)
 
     def actualizar(self, transformar):
         error_local = None
@@ -108,7 +111,8 @@ class ArchivoPrivado:
                 error_local = error
                 raise
             return self._sellar(datos)
-        if not self.archivo.actualizar(INEXISTENTE, aplicar, estricto=True):
-            if error_local is not None:
-                raise error_local
-            raise ValueError("No se guardaron los datos. Se conservó el archivo anterior.")
+        with self.acceso():
+            if not self.archivo.actualizar(INEXISTENTE, aplicar, estricto=True):
+                if error_local is not None:
+                    raise error_local
+                raise ValueError("No se guardaron los datos. Se conservó el archivo anterior.")

@@ -116,6 +116,16 @@ class OfflineTest(unittest.TestCase):
             archivo.actualizar(lambda _: {})
         self.assertEqual(archivo.archivo.ruta.read_text(encoding="utf-8"), "{")
 
+    def test_cierre_impide_escrituras_tardias(self):
+        cache = self.sesion.archivo_cuenta("consultas.json")
+        cache.actualizar(lambda _: {"previo": True})
+        anterior = cache.archivo.ruta.read_bytes()
+        self.sesion.detener()
+        with self.assertRaises(ValueError):
+            cache.actualizar(lambda _: {"tardio": True})
+        self.assertFalse(self.sesion.esta_activa())
+        self.assertEqual(cache.archivo.ruta.read_bytes(), anterior)
+
     def solicitud(self, cola):
         return cola.guardar(7, {"id_servicio": 9, "id_recurso": 3, "cantidad_personas": 1,
                                 "fecha_inicio": (ahora() + timedelta(days=2)).isoformat()},
