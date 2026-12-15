@@ -9,10 +9,10 @@ from views.portada import Portada, portada_publica
 ALTO_IMAGEN = dp(150)
 
 
-def _abrir_detalle(datos, guardado):
+def _abrir_detalle(datos):
     sm = MDApp.get_running_app().sm
     detalle = sm.get_screen("detalle_establecimiento")
-    detalle.seleccionar_establecimiento(datos, guardado=guardado)
+    detalle.seleccionar_establecimiento(datos)
     sm.current = "detalle_establecimiento"
 
 
@@ -41,4 +41,4 @@ def tarjeta_establecimiento(datos, *, guardado=False):
     texto = 'Ver detalle guardado' if guardado else 'Ver detalle y reservar'
     partes.append(MDLabel(text=texto, halign="center", size_hint_y=None, height=dp(48),
                           theme_text_color="Custom", text_color=AZUL))
-    return tarjeta(*partes, color=BLANCO, accion=lambda *_: _abrir_detalle(datos, guardado))
+    return tarjeta(*partes, color=BLANCO, accion=lambda *_: _abrir_detalle(datos))

@@ -198,29 +198,34 @@ class Preparador:
 
     def estado(self, sitio):
         with self.lock:
-            if self.actual == sitio:
-                return "Preparando para usar sin conexión…"
+            preparando = self.actual == sitio
+        incompleto = "Preparando para usar sin conexión…" if preparando else "Descarga parcial"
         plan = self.leer(sitio)
         servicios = plan.get("servicios", [])
         dias = plan.get("dias", {})
         if not servicios:
-            return "Disponibilidad aún no descargada"
+            return "Preparando para usar sin conexión…" if preparando else ""
         desde, hasta = plan.get("desde", ""), plan.get("hasta", "")
         try:
-            esperados = (date.fromisoformat(hasta) - date.fromisoformat(desde)).days + 1
+            primero, ultimo = date.fromisoformat(desde), date.fromisoformat(hasta)
         except (ValueError, TypeError):
-            return "Descarga parcial"
-        muestras = [d.get(str(s)) for d in dias.values() for s in servicios]
-        if len(dias) < esperados or any(m is None for m in muestras) or plan.get("limitado"):
-            return "Descarga parcial"
+            return incompleto
+        intervalo = (ultimo - primero).days
+        if not 0 <= intervalo <= HORIZONTE or plan.get("limitado"):
+            return incompleto
+        claves = [(primero + timedelta(days=n)).isoformat() for n in range(intervalo + 1)]
+        muestras = [dias.get(dia, {}).get(str(servicio)) for dia in claves for servicio in servicios]
+        if any(muestra is None for muestra in muestras):
+            return incompleto
         if not all(vigente(m) for m in muestras):
-            return "Disponibilidad desactualizada"
+            return "Preparando para usar sin conexión…" if preparando else "Disponibilidad desactualizada"
         if plan.get("modo") == "manual" and not all(vigente(plan.get("recursos", {}).get(str(s))) for s in servicios):
-            return "Descarga parcial"
-        return "Disponible sin conexión"
+            return incompleto
+        return "Listo para usar offline"
 
-    def datos(self, sitio, servicio, *, dia=None, cantidad=1, recurso=None):
-        plan = self.leer(sitio)
+    def datos(self, sitio, servicio, *, dia=None, cantidad=1, recurso=None, plan=None):
+        if plan is None:
+            plan = self.leer(sitio)
         clave = str(servicio)
         if dia is None:
             copia = plan.get("recursos", {}).get(clave)

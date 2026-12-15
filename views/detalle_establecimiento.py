@@ -56,7 +56,6 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.imagenes = []
         self.servicios = []
         self.reglas = None
-        self.desde_guardado = False
         self.actualizado_en = None
         self.servicios_guardados = False
         self.cargando = False
@@ -148,7 +147,7 @@ class DetalleEstablecimientoScreen(MDScreen):
 
         self.add_widget(raiz)
 
-    def seleccionar_establecimiento(self, datos_basicos, *, guardado=False):
+    def seleccionar_establecimiento(self, datos_basicos):
         """Prepara la pantalla con los datos iniciales desde Inicio."""
         nuevo_id = datos_basicos.get("id_establecimiento")
         self._version += 1
@@ -158,7 +157,6 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.servicios = []
         self.imagenes = []
         self.reglas = None
-        self.desde_guardado = guardado
         self.actualizado_en = None
         self.servicios_guardados = False
         self.id_establecimiento = nuevo_id
@@ -182,7 +180,10 @@ class DetalleEstablecimientoScreen(MDScreen):
                 )
             )
             return
-        if self._cargado_id != self.id_establecimiento and self._cargando_version != self._version:
+        app = MDApp.get_running_app()
+        if self.actualizado_en is not None and app.sesion.esta_activa():
+            self.cargar_datos(forzar=True)
+        elif self._cargado_id != self.id_establecimiento and self._cargando_version != self._version:
             self.cargar_datos()
 
     def _mostrar_estado_cargando(self):
@@ -210,7 +211,7 @@ class DetalleEstablecimientoScreen(MDScreen):
         self._cargando_version = version
         id_objetivo = self.id_establecimiento
         app = MDApp.get_running_app()
-        solo_guardado = not app.sesion.esta_activa() or (self.desde_guardado and not forzar)
+        solo_guardado = not app.sesion.esta_activa()
 
         def consultar():
             try:
@@ -244,7 +245,7 @@ class DetalleEstablecimientoScreen(MDScreen):
         self._renderizar()
         if resultado.actualizado_en is None:
             MDApp.get_running_app().catalogo.preparador.programar(resultado)
-            self.actualizar_preparacion()
+        self.actualizar_preparacion()
 
     def on_leave(self, *_):
         evento = getattr(self, "sondeo_preparacion", None)
@@ -252,13 +253,15 @@ class DetalleEstablecimientoScreen(MDScreen):
             evento.cancel()
 
     def actualizar_preparacion(self, *_):
-        if self.actualizado_en is not None or not self.id_establecimiento or not self.establecimiento:
+        if self.cargando or not self.id_establecimiento or self._cargado_id != self.id_establecimiento:
             return
         sitio = self.id_establecimiento
+        version = self._version
         app = MDApp.get_running_app()
         def presentar(texto):
-            if self.id_establecimiento == sitio and self.manager.current == self.name and self.actualizado_en is None:
-                self.lbl_barra_subtitulo.text = texto
+            if version == self._version and self.manager.current == self.name:
+                categoria = (self.establecimiento.get("categoria") or {}).get("nombre")
+                self.lbl_barra_subtitulo.text = texto or categoria or "Detalle y servicios"
         from services.tareas import ejecutar_tarea
         ejecutar_tarea(lambda: app.catalogo.preparador.estado(sitio), presentar, lambda _: None)
 

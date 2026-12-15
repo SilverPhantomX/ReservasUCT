@@ -47,7 +47,7 @@ def dibujar_solicitudes(pantalla, app, solicitudes, error):
 def editar(pantalla, app, solicitud):
     def consultar():
         try:
-            ficha = app.catalogo.consultar_detalle(solicitud["establecimiento"], solo_guardado=True)
+            ficha = app.catalogo.consultar_detalle(solicitud["establecimiento"], solo_guardado=app.sin_conexion())
             if ficha.servicios:
                 return ficha
         except CatalogoNoDisponible:

@@ -1,5 +1,5 @@
 import calendar
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from kivy.clock import Clock
 from kivy.metrics import dp
@@ -53,6 +53,7 @@ class Calendario(MDScreen):
         self.fecha_seleccionada = None
         self.disponibilidad_actual = None
         self.offline = False
+        self.dias_guardados = {}
         self.cargando = False
         self._version = 0
 
@@ -176,7 +177,7 @@ class Calendario(MDScreen):
         self.scroll.scroll_y = 1
 
         hoy = self._fecha_minima()
-        fecha_en_rango = fecha_seleccionada and hoy <= fecha_seleccionada <= self._fecha_maxima()
+        fecha_en_rango = fecha_seleccionada and self._fecha_en_rango(fecha_seleccionada)
         self.fecha_seleccionada = fecha_seleccionada if fecha_en_rango else None
         referencia = self.fecha_seleccionada or hoy
         self.mes_actual = referencia.month
@@ -186,9 +187,7 @@ class Calendario(MDScreen):
         nombre_srv = (servicio or {}).get("nombre", "")
         self.lbl_contexto.text = " · ".join(filter(None, (nombre_est, nombre_srv))) or "Selecciona una fecha"
 
-        self._renderizar_vista()
-        if self.fecha_seleccionada is not None:
-            self.consultar_horarios_fecha(self.fecha_seleccionada)
+        self.recargar_fechas()
 
     def on_enter(self, *args):
         self._renderizar_vista()
@@ -200,20 +199,44 @@ class Calendario(MDScreen):
 
     def cambiar_conexion(self, offline):
         formulario = self.manager.get_screen("formulario")
-        self.offline = offline or bool(getattr(formulario, "solicitud_editada", None))
+        self.offline = offline
         if self._tiene_contexto():
-            formulario.cambiar_conexion(self.offline)
+            formulario.cambiar_conexion(offline)
         self._version += 1
+        self.recargar_fechas()
+
+    def recargar_fechas(self):
+        self.dias_guardados = {}
         self.cargando = False
         self.disponibilidad_actual = None
         self.lista_horarios.clear_widgets()
+        if self.fecha_seleccionada and not self._fecha_en_rango(self.fecha_seleccionada):
+            self.fecha_seleccionada = None
         self._renderizar_vista()
-        if self._tiene_contexto() and self.fecha_seleccionada:
-            if self._fecha_minima() <= self.fecha_seleccionada <= self._fecha_maxima():
+        if not self._tiene_contexto():
+            return
+        if not self.offline:
+            if self.fecha_seleccionada:
                 self.consultar_horarios_fecha(self.fecha_seleccionada)
-            else:
+            return
+
+        app = MDApp.get_running_app()
+        version = self._version
+        argumentos = (self.establecimiento, self.servicio["id_servicio"], self.cantidad_personas,
+                      self.recurso.get("id_recurso") if self.recurso else None,
+                      self._fecha_minima(), self._fecha_maxima(), self.reglas)
+
+        def completar(dias):
+            if version != self._version:
+                return
+            self.dias_guardados = dias
+            if self.fecha_seleccionada not in dias:
                 self.fecha_seleccionada = None
-                self._renderizar_vista()
+            self._renderizar_vista()
+            if self.fecha_seleccionada:
+                self.consultar_horarios_fecha(self.fecha_seleccionada)
+
+        ejecutar_tarea(lambda: app.catalogo.dias_reservables_guardados(*argumentos), completar, lambda _: completar({}))
 
     def mostrar_personal(self, app):
         from views.reserva_view import tarjeta_reserva
@@ -248,10 +271,13 @@ class Calendario(MDScreen):
         return fecha_hoy_zona(zona)
 
     def _fecha_maxima(self):
-        dias = (self.reglas or {}).get("anticipacion_maxima_dias", HORIZONTE)
+        dias = (self.reglas or {}).get("anticipacion_maxima_dias")
         if self.offline:
             dias = min(dias, HORIZONTE) if type(dias) is int else HORIZONTE
-        return self._fecha_minima() + timedelta(days=dias)
+        return self._fecha_minima() + timedelta(days=dias) if type(dias) is int else date.max
+
+    def _fecha_en_rango(self, fecha):
+        return self._fecha_minima() <= fecha <= self._fecha_maxima()
 
     def _renderizar_vista(self):
         self.contenido.clear_widgets()
@@ -345,7 +371,8 @@ class Calendario(MDScreen):
                     continue
 
                 fecha_dia = datetime(self.anio_actual, self.mes_actual, dia).date()
-                deshabilitado = fecha_dia < fecha_min or fecha_dia > fecha_max
+                deshabilitado = (fecha_dia < fecha_min or fecha_dia > fecha_max
+                                 or self.offline and fecha_dia not in self.dias_guardados)
                 seleccionado = self.fecha_seleccionada == fecha_dia
 
                 if seleccionado and not deshabilitado:
@@ -384,7 +411,7 @@ class Calendario(MDScreen):
                 self.calendario.add_widget(boton_dia)
 
     def seleccionar_fecha(self, fecha_dia):
-        if not self._fecha_minima() <= fecha_dia <= self._fecha_maxima():
+        if not self._fecha_en_rango(fecha_dia) or (self.offline and fecha_dia not in self.dias_guardados):
             return
         self.fecha_seleccionada = fecha_dia
         self.actualizar_calendario()
@@ -397,6 +424,20 @@ class Calendario(MDScreen):
         version = self._version
         self.cargando = True
         self.lbl_horarios_titulo.text = f"Horarios para el {formatear_fecha_legible(fecha_dia)}"
+        if self.offline:
+            datos = self.dias_guardados.get(fecha_dia)
+            if datos is None:
+                self.cargando = False
+                return
+            filtrados = horarios_guardados_para_dia(datos, fecha_dia, self.reglas, self.establecimiento.get("zona_horaria"))
+            if not filtrados["horarios"]:
+                self.dias_guardados.pop(fecha_dia, None)
+                self.fecha_seleccionada = self.disponibilidad_actual = None
+                self.cargando = False
+                self._renderizar_vista()
+                return
+            self._al_cargar_disponibilidad(version, fecha_dia, ([], filtrados))
+            return
         self.lista_horarios.clear_widgets()
         self.lista_horarios.add_widget(
             MDLabel(
@@ -413,17 +454,11 @@ class Calendario(MDScreen):
         cantidad = self.cantidad_personas
 
         app = MDApp.get_running_app()
-        offline = self.offline
-        reglas = self.reglas
-        zona_horaria = self.establecimiento.get("zona_horaria")
 
         def consultar():
-            errores, datos = app.catalogo.disponibilidad(
-                id_establecimiento, id_servicio, fecha_dia.isoformat(), cantidad, id_recurso, offline=offline,
+            return app.catalogo.disponibilidad(
+                id_establecimiento, id_servicio, fecha_dia.isoformat(), cantidad, id_recurso,
             )
-            if offline and not errores:
-                datos = horarios_guardados_para_dia(datos, fecha_dia, reglas, zona_horaria)
-            return errores, datos
 
         def completar(resultado):
             self._al_cargar_disponibilidad(version, fecha_dia, resultado)
@@ -431,10 +466,7 @@ class Calendario(MDScreen):
         def fallar(mensaje):
             self._al_error_disponibilidad(version, mensaje)
 
-        if offline:
-            ejecutar_tarea(consultar, completar, fallar)
-        else:
-            ejecutar_con_carga(consultar, completar, fallar, "Consultando horarios...")
+        ejecutar_con_carga(consultar, completar, fallar, "Consultando horarios...")
 
     def mostrar_resultados_guardados(self, version, destino):
         if not self.offline:
@@ -525,6 +557,8 @@ class Calendario(MDScreen):
         self.mostrar_resultados_guardados(version, aviso)
 
     def _elegir_horario(self, fecha_dia, datos_disponibilidad, horario):
+        if self.manager.current != self.name or datos_disponibilidad is not self.disponibilidad_actual:
+            return
         formulario = self.manager.get_screen("formulario")
         formulario.recibir_disponibilidad(fecha_dia, datos_disponibilidad, horario)
         self.manager.current = "formulario"

@@ -217,15 +217,9 @@ class CatalogoService:
         clave = json.dumps([operacion, *argumentos])
         ahora = datetime.now(timezone.utc)
         if offline:
-            registros = self.consultas.leer({})
-            copia = registros.get(clave) if isinstance(registros, dict) else None
-            if isinstance(copia, dict):
-                fecha = fecha_guardada(copia.get("fecha"))
-                if fecha and timedelta() <= ahora - fecha <= timedelta(days=7):
-                    datos = proyectar_disponibilidad(copia.get("datos"))
-                    if isinstance(datos, dict):
-                        datos["consultado_en"] = copia["fecha"]
-                    return [], datos
+            datos = self._copia_consulta(self.consultas.leer({}), clave, ahora)
+            if datos is not None:
+                return [], datos
             return ["No hay información guardada para esta selección."], None
         errores, datos = funcion(*argumentos)
         if not errores and str(argumentos[0]) in self.local.leer()["detalles"]:
@@ -237,6 +231,37 @@ class CatalogoService:
                 return dict(list(registros.items())[-120:])
             self.consultas.actualizar({}, guardar)
         return errores, datos
+
+    @staticmethod
+    def _copia_consulta(registros, clave, ahora):
+        copia = registros.get(clave) if isinstance(registros, dict) else None
+        fecha = fecha_guardada(copia.get("fecha")) if isinstance(copia, dict) else None
+        if fecha and timedelta() <= ahora - fecha <= timedelta(days=7):
+            datos = proyectar_disponibilidad(copia.get("datos"))
+            if isinstance(datos, dict):
+                datos["consultado_en"] = copia["fecha"]
+            return datos
+        return None
+
+    def dias_reservables_guardados(self, establecimiento, servicio, cantidad, recurso, desde, hasta, reglas):
+        sitio = establecimiento["id_establecimiento"]
+        zona = establecimiento.get("zona_horaria")
+        plan = self.preparador.leer(sitio)
+        exactas = self.consultas.leer({})
+        ahora = datetime.now(timezone.utc)
+        resultados = {}
+        for n in range((hasta - desde).days + 1):
+            dia = desde + timedelta(days=n)
+            iso = dia.isoformat()
+            datos = self.preparador.datos(sitio, servicio, dia=iso, cantidad=cantidad, recurso=recurso, plan=plan)
+            if datos is None:
+                clave = json.dumps(["horarios", sitio, servicio, iso, cantidad, recurso])
+                datos = self._copia_consulta(exactas, clave, ahora)
+            if isinstance(datos, dict) and isinstance(datos.get("horarios"), list):
+                filtrados = horarios_guardados_para_dia(datos, dia, reglas, zona)
+                if filtrados["horarios"]:
+                    resultados[dia] = filtrados
+        return resultados
 
     def recursos(self, establecimiento, servicio, cantidad, *, offline=False):
         if offline:

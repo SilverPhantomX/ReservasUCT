@@ -125,7 +125,7 @@ class OfflineTest(unittest.TestCase):
                    return_value=([], recursos)) as consultar_recursos, \
              patch("services.preparacion_offline.obtener_disponibilidad") as consultar:
             self.assertEqual(catalogo.preparador.plan(ficha), (date(2026, 12, 15), date(2027, 1, 14)))
-            self.assertEqual(catalogo.preparador.estado(7), "Disponibilidad aún no descargada")
+            self.assertEqual(catalogo.preparador.estado(7), "")
             consultar.side_effect = [([], disponible), (["sin conexión"], None)]
             self.assertFalse(catalogo.preparador.preparar(ficha))
             self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
@@ -138,9 +138,10 @@ class OfflineTest(unittest.TestCase):
             self.assertTrue(catalogo.preparador.preparar(ficha))
             self.assertEqual(consultar.call_count, 30)
             consultar_recursos.assert_called_once_with(7, 9, 1)
-            self.assertEqual(catalogo.preparador.estado(7), "Disponible sin conexión")
+            catalogo.preparador.actual = 7
+            self.assertEqual(catalogo.preparador.estado(7), "Listo para usar offline")
             self.assertEqual(catalogo.disponibilidad(7, 9, "2026-12-16", 1, 3, offline=True)[1]["horarios"], [])
-            self.assertEqual(catalogo.preparador.estado(42), "Disponibilidad aún no descargada")
+            self.assertEqual(catalogo.preparador.estado(42), "")
 
     def test_preparacion_automatica_no_infiere_capacidad(self):
         from services.preparacion_offline import seleccionar_disponibilidad
@@ -164,6 +165,29 @@ class OfflineTest(unittest.TestCase):
                 date(2026, 12, 15), {"anticipacion_minima_minutos": 30}, "America/Santiago",
             )
         self.assertEqual(filtrados["horarios"], [util])
+
+    def test_indice_offline_reutiliza_consultas_exactas_solo_para_la_misma_seleccion(self):
+        from datetime import datetime, time, timezone
+        from services.catalogo_service import CatalogoService
+
+        catalogo = CatalogoService(self.raiz)
+        sede = {"id_establecimiento": 7, "nombre": "Sala", "zona_horaria": "UTC",
+                "activo": True, "publicado": True}
+        catalogo.local.guardar_detalle(sede, [])
+        dia = ahora().date() + timedelta(days=3)
+        entrada = datetime.combine(dia, time(12), timezone.utc)
+        horario = {"fecha_inicio": entrada.isoformat(),
+                   "fecha_termino": (entrada + timedelta(hours=1)).isoformat(),
+                   "cantidad_recursos_disponibles": 1}
+        with patch("services.catalogo_service.obtener_disponibilidad", return_value=([], {"horarios": [horario]})):
+            catalogo.disponibilidad(7, 9, dia.isoformat(), 3, 5)
+        with patch("services.catalogo_service.obtener_disponibilidad") as red:
+            dias = catalogo.dias_reservables_guardados(sede, 9, 3, 5, dia, dia + timedelta(days=1), {})
+            self.assertEqual(set(dias), {dia})
+            self.assertEqual(dias[dia]["horarios"], [horario])
+            self.assertEqual(catalogo.dias_reservables_guardados(sede, 9, 4, 5, dia, dia, {}), {})
+            self.assertEqual(catalogo.dias_reservables_guardados(sede, 9, 3, 6, dia, dia, {}), {})
+            red.assert_not_called()
 
     def test_formulario_recupera_horario_preparado_y_sincroniza_el_mismo_inicio(self):
         from datetime import datetime, time, timezone
@@ -194,22 +218,24 @@ class OfflineTest(unittest.TestCase):
         hoy = ahora().astimezone(zona).date()
         fecha = hoy + timedelta(days=2)
         fecha_vacia = fecha + timedelta(days=1)
+        fecha_lejana = hoy + timedelta(days=45)
         inicio = datetime.combine(fecha, time(11), zona)
-        fin = inicio + timedelta(minutes=45)
         sede = {"id_establecimiento": 7, "nombre": "Sala", "zona_horaria": zona.key,
                 "activo": True, "publicado": True}
         servicios = [{"id_servicio": n, "nombre": f"Servicio {n}", "duracion_minutos": d,
                       "precio": "1000", "moneda": "CLP"} for n, d in ((9, 60), (10, 45))]
         recursos = [{"id_recurso": n, "nombre": f"Sala {n}", "tipo": "Sala", "capacidad": c}
                     for n, c in ((3, 2), (5, 6))]
-        reglas = {"modo_asignacion": "manual", "anticipacion_maxima_dias": 30, "permite_acompanantes": True}
+        reglas = {"modo_asignacion": "manual", "anticipacion_maxima_dias": 60, "permite_acompanantes": True}
 
         def disponibilidad(sitio, servicio, dia, cantidad, recurso=None):
             candidatos = [r for r in recursos if r["capacidad"] >= cantidad
                           and (recurso is None or r["id_recurso"] == recurso)]
-            horarios = [{"fecha_inicio": inicio.astimezone(timezone.utc).isoformat(), "fecha_termino": fin.isoformat(),
+            desde = datetime.combine(datetime.fromisoformat(dia).date(), time(11), zona)
+            hasta = desde + timedelta(minutes=45)
+            horarios = [{"fecha_inicio": desde.astimezone(timezone.utc).isoformat(), "fecha_termino": hasta.isoformat(),
                          "recursos": candidatos, "cantidad_recursos_disponibles": len(candidatos)}
-                        ] if dia == fecha.isoformat() and servicio == 10 and candidatos else []
+                        ] if dia in {fecha.isoformat(), fecha_lejana.isoformat()} and servicio == 10 and candidatos else []
             return [], {"fecha": dia, "id_establecimiento": sitio, "id_servicio": servicio,
                         "zona_horaria": zona.key, "modo_asignacion": "manual",
                         "cantidad_personas": cantidad, "duracion_minutos": 45 if servicio == 10 else 60,
@@ -258,7 +284,8 @@ class OfflineTest(unittest.TestCase):
             detalle.seleccionar_establecimiento(sede)
             app.sm.current = detalle.name
             cuadros(3)
-            self.assertEqual(catalogo.preparador.estado(7), "Disponible sin conexión")
+            self.assertEqual(catalogo.preparador.estado(7), "Listo para usar offline")
+            esperar(lambda: detalle.lbl_barra_subtitulo.text == "Listo para usar offline")
             self.assertEqual(descargar.call_count, 62)
 
         fecha_no_descargada = fecha_vacia + timedelta(days=1)
@@ -291,13 +318,14 @@ class OfflineTest(unittest.TestCase):
             formulario.btn_fecha.dispatch("on_release")
             calendario = app.sm.current_screen
             esperar(lambda: not app.sm.transition.is_active)
+            self.assertEqual(set(calendario.dias_guardados), {fecha})
+            self.assertEqual(calendario._fecha_maxima(), hoy + timedelta(days=30))
             calendario.seleccionar_fecha(fecha_vacia)
             self.assertFalse(any(isinstance(v, BotonAncho) for v in calendario.lista_horarios.children))
-            self.assertEqual(calendario.disponibilidad_actual["horarios"], [])
             calendario.seleccionar_fecha(fecha_no_descargada)
             self.assertIsNone(calendario.disponibilidad_actual)
-            calendario.seleccionar_fecha(hoy + timedelta(days=31))
-            self.assertEqual(calendario.fecha_seleccionada, fecha_no_descargada)
+            calendario.seleccionar_fecha(fecha_lejana)
+            self.assertIsNone(calendario.fecha_seleccionada)
             calendario.seleccionar_fecha(fecha)
             cuadros()
             boton = next(v for v in calendario.lista_horarios.children if isinstance(v, BotonAncho))
@@ -327,22 +355,32 @@ class OfflineTest(unittest.TestCase):
             self.assertEqual(cola.sincronizar(), 0)
             enviar.assert_called_once_with("/establecimientos/7/reservas", datos=datos)
 
-        app.sesion = reinicio
         with (
             patch("views.formulario.ejecutar_con_carga", side_effect=ejecutar),
             patch("views.calendario.ejecutar_con_carga", side_effect=ejecutar),
+            patch("views.calendario.ejecutar_tarea", side_effect=ejecutar),
             patch("services.catalogo_service.obtener_disponibilidad", side_effect=disponibilidad) as red,
             patch("services.catalogo_service.obtener_recursos_establecimiento", return_value=([], recursos)),
         ):
             app.sm.current = formulario.name
-            formulario.cambiar_conexion(False)
-            formulario._seleccionar_recurso(recursos[-1])
+            formulario.solicitud_editada = cola.listar()[0]["id"]
             formulario.btn_fecha.dispatch("on_release")
-            calendario.seleccionar_fecha(fecha)
+            self.assertTrue(calendario.offline)
+            app.sesion = reinicio
+            app.estado_conexion(True, 0, False, False)
+            self.assertFalse(calendario.offline)
+            self.assertFalse(formulario.offline)
+            self.assertTrue(formulario.guarda_en_cola())
+            self.assertEqual(calendario._fecha_maxima(), hoy + timedelta(days=60))
+            red.reset_mock()
+            calendario.seleccionar_fecha(hoy + timedelta(days=61))
+            red.assert_not_called()
+            calendario.seleccionar_fecha(fecha_lejana)
             boton = next(v for v in calendario.lista_horarios.children if isinstance(v, BotonAncho))
             boton.dispatch("on_release")
             self.assertEqual(formulario.txt_horario.text, "Horario: 11:00 – 11:45")
-            red.assert_called_once_with(7, 10, fecha.isoformat(), 3, 5)
+            self.assertEqual(formulario.fecha_seleccionada, fecha_lejana)
+            red.assert_called_once_with(7, 10, fecha_lejana.isoformat(), 3, 5)
 
     def test_privado_corrupto_se_conserva_y_no_cruza_ambitos(self):
         archivo = ArchivoPrivado(self.raiz, "prueba.json", "cuenta41")

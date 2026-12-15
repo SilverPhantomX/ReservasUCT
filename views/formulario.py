@@ -51,6 +51,8 @@ class FormularioScreen(MDScreen):
         self.fecha_seleccionada = None
         self.disponibilidad = None
         self.horario_seleccionado = None
+        self.offline = False
+        self.solicitud_editada = None
         self.procesando = False
         self._menu_abierto = None
         self._recursos_version = 0
@@ -285,7 +287,7 @@ class FormularioScreen(MDScreen):
             mostrar_dialogo("Copia incompleta", "Consulta el establecimiento con conexión antes de editar.")
             return False
         self.configurar_reserva(ficha.establecimiento, ficha.servicios, ficha.reglas, servicio,
-                                offline=True, editar=solicitud["id"])
+                                offline=MDApp.get_running_app().sin_conexion(), editar=solicitud["id"])
         self.cantidad_personas = datos["cantidad_personas"]
         self.campo_motivo.text = datos.get("motivo") or ""
         self.campo_observaciones.text = datos.get("observaciones") or ""
@@ -294,11 +296,11 @@ class FormularioScreen(MDScreen):
         return True
 
     def on_pre_enter(self, *args):
+        self.cambiar_conexion(MDApp.get_running_app().sin_conexion())
         self._renderizar_contenedor()
         self.actualizar_configuracion(registrar=False)
 
     def cambiar_conexion(self, offline):
-        offline = offline or bool(self.solicitud_editada)
         if self.offline == offline or not self._tiene_contexto():
             return
         self.offline = offline
@@ -310,7 +312,7 @@ class FormularioScreen(MDScreen):
     def actualizar_configuracion(self, _dt=0, *, registrar=True):
         if self.manager.current != self.name or not self._tiene_contexto():
             return
-        if self.offline:
+        if self.guarda_en_cola():
             self.texto_confirmar.text = "Guardar solicitud"
             return
         app = MDApp.get_running_app()
@@ -319,6 +321,9 @@ class FormularioScreen(MDScreen):
         self.texto_confirmar.text = texto
         if registrar and visible_en_scroll(self.texto_confirmar, self.scroll):
             app.analitica.registrar_variante(self.variante_confirmar)
+
+    def guarda_en_cola(self):
+        return self.offline or self.solicitud_editada is not None
 
     def _tiene_contexto(self):
         return self.establecimiento is not None and bool(self.servicios)
@@ -448,7 +453,7 @@ class FormularioScreen(MDScreen):
         self.actualizar_boton_guardar()
 
     def actualizar_boton_guardar(self, *_):
-        self.btn_confirmar.disabled = bool(getattr(self, "offline", False) and self._validar_formulario())
+        self.btn_confirmar.disabled = bool(self.guarda_en_cola() and self._validar_formulario())
 
     def _capacidad_maxima_actual(self):
         if self.reglas.get("modo_asignacion", "manual") == "manual" and self.recursos:
@@ -649,7 +654,7 @@ class FormularioScreen(MDScreen):
     def solicitar_confirmacion(self, *args):
         if self.procesando:
             return
-        if not self.offline:
+        if not self.guarda_en_cola():
             MDApp.get_running_app().analitica.registrar_variante(self.variante_confirmar)
         errores = self._validar_formulario()
         if errores:
@@ -678,7 +683,7 @@ class FormularioScreen(MDScreen):
         if motivo:
             resumen += f"\nMotivo: {motivo}"
 
-        if self.offline:
+        if self.guarda_en_cola():
             mostrar_dialogo("Guardar solicitud", resumen + "\nLa disponibilidad se verificará al sincronizar.",
                             [("Volver", None), ("Guardar solicitud", self.guardar_solicitud)])
             return
@@ -695,14 +700,14 @@ class FormularioScreen(MDScreen):
         from services.catalogo_local import CatalogoLocal
         from services.solicitudes_offline import ahora, inicio_utc, timedelta
         app = MDApp.get_running_app()
-        if self.procesando or not self.offline or self._validar_formulario():
+        if self.procesando or not self.guarda_en_cola() or self._validar_formulario():
             return
         inicio = self.horario_seleccionado["fecha_inicio"]
         try:
             anticipacion = inicio_utc(inicio) - ahora()
             minimo = timedelta(minutes=self.reglas.get("anticipacion_minima_minutos", 0))
-            maximo = timedelta(days=self.reglas.get("anticipacion_maxima_dias", 30))
-            if not minimo <= anticipacion <= maximo:
+            dias = self.reglas.get("anticipacion_maxima_dias")
+            if anticipacion < minimo or (type(dias) is int and anticipacion > timedelta(days=dias)):
                 raise ValueError("La fecha está fuera del plazo de reserva guardado.")
             if self.recurso_actual and self.cantidad_personas > self.recurso_actual["capacidad"]:
                 raise ValueError("La cantidad supera la capacidad guardada.")
