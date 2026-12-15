@@ -243,7 +243,7 @@ class CatalogoService:
             return datos
         return None
 
-    def dias_reservables_guardados(self, establecimiento, servicio, cantidad, recurso, desde, hasta, reglas):
+    def disponibilidad_guardada_por_dia(self, establecimiento, servicio, cantidad, recurso, desde, hasta, reglas):
         sitio = establecimiento["id_establecimiento"]
         zona = establecimiento.get("zona_horaria")
         plan = self.preparador.leer(sitio)
@@ -258,9 +258,7 @@ class CatalogoService:
                 clave = json.dumps(["horarios", sitio, servicio, iso, cantidad, recurso])
                 datos = self._copia_consulta(exactas, clave, ahora)
             if isinstance(datos, dict) and isinstance(datos.get("horarios"), list):
-                filtrados = horarios_guardados_para_dia(datos, dia, reglas, zona)
-                if filtrados["horarios"]:
-                    resultados[dia] = filtrados
+                resultados[dia] = horarios_guardados_para_dia(datos, dia, reglas, zona)
         return resultados
 
     def recursos(self, establecimiento, servicio, cantidad, *, offline=False):

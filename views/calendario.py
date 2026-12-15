@@ -1,5 +1,5 @@
 import calendar
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from kivy.clock import Clock
 from kivy.metrics import dp
@@ -236,7 +236,8 @@ class Calendario(MDScreen):
             if self.fecha_seleccionada:
                 self.consultar_horarios_fecha(self.fecha_seleccionada)
 
-        ejecutar_tarea(lambda: app.catalogo.dias_reservables_guardados(*argumentos), completar, lambda _: completar({}))
+        ejecutar_tarea(lambda: app.catalogo.disponibilidad_guardada_por_dia(*argumentos),
+                       completar, lambda _: completar({}))
 
     def mostrar_personal(self, app):
         from views.reserva_view import tarjeta_reserva
@@ -272,9 +273,10 @@ class Calendario(MDScreen):
 
     def _fecha_maxima(self):
         dias = (self.reglas or {}).get("anticipacion_maxima_dias")
+        dias = dias if type(dias) is int else 30
         if self.offline:
-            dias = min(dias, HORIZONTE) if type(dias) is int else HORIZONTE
-        return self._fecha_minima() + timedelta(days=dias) if type(dias) is int else date.max
+            dias = min(dias, HORIZONTE)
+        return self._fecha_minima() + timedelta(days=dias)
 
     def _fecha_en_rango(self, fecha):
         return self._fecha_minima() <= fecha <= self._fecha_maxima()
@@ -430,12 +432,6 @@ class Calendario(MDScreen):
                 self.cargando = False
                 return
             filtrados = horarios_guardados_para_dia(datos, fecha_dia, self.reglas, self.establecimiento.get("zona_horaria"))
-            if not filtrados["horarios"]:
-                self.dias_guardados.pop(fecha_dia, None)
-                self.fecha_seleccionada = self.disponibilidad_actual = None
-                self.cargando = False
-                self._renderizar_vista()
-                return
             self._al_cargar_disponibilidad(version, fecha_dia, ([], filtrados))
             return
         self.lista_horarios.clear_widgets()

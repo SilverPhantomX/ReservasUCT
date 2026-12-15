@@ -126,22 +126,45 @@ class OfflineTest(unittest.TestCase):
              patch("services.preparacion_offline.obtener_disponibilidad") as consultar:
             self.assertEqual(catalogo.preparador.plan(ficha), (date(2026, 12, 15), date(2027, 1, 14)))
             self.assertEqual(catalogo.preparador.estado(7), "")
-            consultar.side_effect = [([], disponible), (["sin conexión"], None)]
+            def con_un_fallo(sitio, servicio, dia, cantidad):
+                if dia == "2026-12-16":
+                    return ["Falló una fecha"], None
+                return [], disponible if dia == "2026-12-15" else dict(disponible, horarios=[])
+
+            consultar.side_effect = con_un_fallo
             self.assertFalse(catalogo.preparador.preparar(ficha))
+            self.assertEqual(consultar.call_count, 31)
             self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
             errores, datos = catalogo.disponibilidad(7, 9, "2026-12-15", 4, 5, offline=True)
             self.assertFalse(errores)
             self.assertEqual(datos["horarios"][0]["recursos"], [recursos[1]])
             self.assertTrue(catalogo.disponibilidad(7, 9, "2026-12-16", 1, 3, offline=True)[0])
+            self.assertEqual(catalogo.disponibilidad(7, 9, "2026-12-17", 1, 3, offline=True)[1]["horarios"], [])
             consultar.reset_mock(side_effect=True)
             consultar.return_value = [], dict(disponible, horarios=[])
             self.assertTrue(catalogo.preparador.preparar(ficha))
-            self.assertEqual(consultar.call_count, 30)
+            consultar.assert_called_once_with(7, 9, "2026-12-16", 1)
             consultar_recursos.assert_called_once_with(7, 9, 1)
             catalogo.preparador.actual = 7
             self.assertEqual(catalogo.preparador.estado(7), "Listo para usar offline")
             self.assertEqual(catalogo.disponibilidad(7, 9, "2026-12-16", 1, 3, offline=True)[1]["horarios"], [])
             self.assertEqual(catalogo.preparador.estado(42), "")
+
+    def test_preparacion_pausa_ante_fallos_consecutivos(self):
+        from services.catalogo_service import CatalogoService, FichaCatalogo
+        from services.preparacion_offline import MAX_FALLOS_CONSECUTIVOS
+
+        catalogo = CatalogoService(self.raiz)
+        ficha = FichaCatalogo({"id_establecimiento": 7, "zona_horaria": "UTC"},
+                             [{"id_servicio": 9}], [], {"modo_asignacion": "automatica"})
+        with (
+            patch("services.preparacion_offline.PAUSA", 0),
+            patch("services.preparacion_offline.obtener_disponibilidad",
+                  return_value=(["Sin conexión"], None)) as consultar,
+        ):
+            self.assertFalse(catalogo.preparador.preparar(ficha))
+        self.assertEqual(consultar.call_count, MAX_FALLOS_CONSECUTIVOS)
+        self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
 
     def test_preparacion_automatica_no_infiere_capacidad(self):
         from services.preparacion_offline import seleccionar_disponibilidad
@@ -182,11 +205,11 @@ class OfflineTest(unittest.TestCase):
         with patch("services.catalogo_service.obtener_disponibilidad", return_value=([], {"horarios": [horario]})):
             catalogo.disponibilidad(7, 9, dia.isoformat(), 3, 5)
         with patch("services.catalogo_service.obtener_disponibilidad") as red:
-            dias = catalogo.dias_reservables_guardados(sede, 9, 3, 5, dia, dia + timedelta(days=1), {})
+            dias = catalogo.disponibilidad_guardada_por_dia(sede, 9, 3, 5, dia, dia + timedelta(days=1), {})
             self.assertEqual(set(dias), {dia})
             self.assertEqual(dias[dia]["horarios"], [horario])
-            self.assertEqual(catalogo.dias_reservables_guardados(sede, 9, 4, 5, dia, dia, {}), {})
-            self.assertEqual(catalogo.dias_reservables_guardados(sede, 9, 3, 6, dia, dia, {}), {})
+            self.assertEqual(catalogo.disponibilidad_guardada_por_dia(sede, 9, 4, 5, dia, dia, {}), {})
+            self.assertEqual(catalogo.disponibilidad_guardada_por_dia(sede, 9, 3, 6, dia, dia, {}), {})
             red.assert_not_called()
 
     def test_formulario_recupera_horario_preparado_y_sincroniza_el_mismo_inicio(self):
@@ -318,14 +341,17 @@ class OfflineTest(unittest.TestCase):
             formulario.btn_fecha.dispatch("on_release")
             calendario = app.sm.current_screen
             esperar(lambda: not app.sm.transition.is_active)
-            self.assertEqual(set(calendario.dias_guardados), {fecha})
+            self.assertEqual(len(calendario.dias_guardados), 30)
+            self.assertIn(fecha_vacia, calendario.dias_guardados)
+            self.assertNotIn(fecha_no_descargada, calendario.dias_guardados)
             self.assertEqual(calendario._fecha_maxima(), hoy + timedelta(days=30))
             calendario.seleccionar_fecha(fecha_vacia)
             self.assertFalse(any(isinstance(v, BotonAncho) for v in calendario.lista_horarios.children))
+            self.assertEqual(calendario.disponibilidad_actual["horarios"], [])
             calendario.seleccionar_fecha(fecha_no_descargada)
-            self.assertIsNone(calendario.disponibilidad_actual)
+            self.assertEqual(calendario.fecha_seleccionada, fecha_vacia)
             calendario.seleccionar_fecha(fecha_lejana)
-            self.assertIsNone(calendario.fecha_seleccionada)
+            self.assertEqual(calendario.fecha_seleccionada, fecha_vacia)
             calendario.seleccionar_fecha(fecha)
             cuadros()
             boton = next(v for v in calendario.lista_horarios.children if isinstance(v, BotonAncho))
@@ -373,6 +399,10 @@ class OfflineTest(unittest.TestCase):
             self.assertTrue(formulario.guarda_en_cola())
             self.assertEqual(calendario._fecha_maxima(), hoy + timedelta(days=60))
             red.reset_mock()
+            calendario.reglas = dict(reglas, anticipacion_maxima_dias=30)
+            calendario.seleccionar_fecha(fecha_lejana)
+            red.assert_not_called()
+            calendario.reglas = reglas
             calendario.seleccionar_fecha(hoy + timedelta(days=61))
             red.assert_not_called()
             calendario.seleccionar_fecha(fecha_lejana)

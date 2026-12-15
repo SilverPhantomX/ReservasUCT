@@ -16,6 +16,7 @@ MAX_SITIOS = 30
 MAX_SERVICIOS = 30
 PAUSA = 1.0
 BACKOFF = timedelta(minutes=5)
+MAX_FALLOS_CONSECUTIVOS = 3
 
 
 def ahora():
@@ -162,39 +163,45 @@ class Preparador:
         if not self.guardar(sitio, lambda _: plan):
             return False
 
-        def registro(datos):
-            return {"fecha": ahora().isoformat(timespec="seconds"), "datos": self.proyectar(datos)}
+        completo = True
+        fallos = 0
 
-        for servicio in servicios if modo == "manual" else ():
-            clave = str(servicio)
-            if vigente(recursos.get(clave), FRESCURA):
-                continue
+        def continuar_descarga(registros, clave, consultar, es_valido):
+            nonlocal completo, fallos
             if self.parar.is_set():
                 return False
-            errores, datos = obtener_recursos_establecimiento(sitio, servicio, 1)
-            if errores or not isinstance(datos, list):
-                return False
-            recursos[clave] = registro(datos)
-            if not self.guardar(sitio, lambda _: plan) or self.parar.wait(PAUSA):
+            if vigente(registros.get(clave), FRESCURA):
+                return True
+            errores, datos = consultar()
+            if errores or not es_valido(datos):
+                completo = False
+                fallos += 1
+            else:
+                fallos = 0
+                registros[clave] = {"fecha": ahora().isoformat(timespec="seconds"), "datos": self.proyectar(datos)}
+                if not self.guardar(sitio, lambda _: plan):
+                    return False
+            return fallos < MAX_FALLOS_CONSECUTIVOS and not self.parar.wait(PAUSA)
+
+        def disponibilidad_valida(datos):
+            return (isinstance(datos, dict) and datos.get("modo_asignacion") == modo
+                    and seleccionar_disponibilidad(datos, 1, None) is not None)
+
+        for servicio in servicios if modo == "manual" else ():
+            if not continuar_descarga(recursos, str(servicio),
+                                      lambda: obtener_recursos_establecimiento(sitio, servicio, 1),
+                                      lambda datos: isinstance(datos, list)):
                 return False
 
         for n in range((fin - hoy).days + 1):
             dia = (hoy + timedelta(days=n)).isoformat()
             por_servicio = dias.setdefault(dia, {})
             for servicio in servicios:
-                clave = str(servicio)
-                if vigente(por_servicio.get(clave), FRESCURA):
-                    continue
-                if self.parar.is_set():
+                if not continuar_descarga(por_servicio, str(servicio),
+                                          lambda: obtener_disponibilidad(sitio, servicio, dia, 1),
+                                          disponibilidad_valida):
                     return False
-                errores, datos = obtener_disponibilidad(sitio, servicio, dia, 1)
-                if (errores or not isinstance(datos, dict) or datos.get("modo_asignacion") != modo
-                        or seleccionar_disponibilidad(datos, 1, None) is None):
-                    return False
-                por_servicio[clave] = registro(datos)
-                if not self.guardar(sitio, lambda _: plan) or self.parar.wait(PAUSA):
-                    return False
-        return True
+        return completo
 
     def estado(self, sitio):
         with self.lock:
