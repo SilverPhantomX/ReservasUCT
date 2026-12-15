@@ -10,6 +10,7 @@ from requests.exceptions import ConnectionError, HTTPError, RequestException, SS
 from services.catalogo_local import CatalogoLocal, POR_PAGINA, establecimiento_publico, fecha_guardada
 from services.categoria_service import obtener_categorias
 from services.establecimiento_service import cargar_detalle_establecimiento, obtener_establecimientos, obtener_recursos_establecimiento
+from services.fechas import zona_iana
 from services.persistencia_local import ArchivoJSON
 from services.reserva_service import obtener_disponibilidad
 from services.portadas_locales import PortadasLocales
@@ -30,6 +31,26 @@ def proyectar_disponibilidad(datos):
     if isinstance(datos, dict):
         return {k: proyectar_disponibilidad(v) for k, v in datos.items() if k in CAMPOS_RESERVA_PUBLICA}
     return datos[:190] if isinstance(datos, str) else datos
+
+
+def horarios_guardados_para_dia(datos, fecha, reglas, zona_horaria):
+    zona = zona_iana(datos.get("zona_horaria") or zona_horaria)
+    instante = datetime.now(timezone.utc)
+    minimo = instante + timedelta(minutes=reglas.get("anticipacion_minima_minutos", 0))
+    maximo = instante + timedelta(days=reglas.get("anticipacion_maxima_dias", 30))
+    horarios = []
+    for horario in datos.get("horarios", []):
+        try:
+            inicio = datetime.fromisoformat(horario["fecha_inicio"])
+            termino = datetime.fromisoformat(horario["fecha_termino"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if inicio.utcoffset() is None or termino.utcoffset() is None:
+            continue
+        dia = inicio.astimezone(zona).date() if zona else inicio.date()
+        if dia == fecha and minimo <= inicio <= maximo and termino > inicio:
+            horarios.append(horario)
+    return dict(datos, horarios=horarios)
 
 
 class CatalogoNoDisponible(Exception):
@@ -230,5 +251,8 @@ class CatalogoService:
             preparada = self.preparador.datos(establecimiento, servicio, dia=fecha, cantidad=cantidad, recurso=recurso)
             if preparada is not None:
                 return [], preparada
-        return self._consulta_reserva("horarios", (establecimiento, servicio, fecha, cantidad, recurso),
-                                      obtener_disponibilidad, offline=offline)
+        errores, datos = self._consulta_reserva("horarios", (establecimiento, servicio, fecha, cantidad, recurso),
+                                               obtener_disponibilidad, offline=offline)
+        if offline and (errores or not isinstance(datos, dict) or not isinstance(datos.get("horarios"), list)):
+            return ["La disponibilidad de este día no está guardada para esta selección."], None
+        return errores, datos

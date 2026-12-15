@@ -1,6 +1,7 @@
 import calendar
 from datetime import datetime, timedelta
 
+from kivy.clock import Clock
 from kivy.metrics import dp
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -10,16 +11,19 @@ from kivymd.uix.label import MDLabel
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 
+from services.catalogo_service import horarios_guardados_para_dia
 from services.reserva_service import (
     fecha_hoy_zona,
     formatear_fecha_legible,
     formatear_hora_iso,
 )
 from services.mis_reservas_service import listar_mis_reservas, separar_reservas
+from services.preparacion_offline import HORIZONTE
 from services.tareas import ejecutar_tarea
 from views.componentes import (
     ajustar_ancho,
     boton_contorno,
+    boton_principal,
     ejecutar_con_carga,
     estado_vacio,
     tarjeta,
@@ -48,6 +52,7 @@ class Calendario(MDScreen):
         self.recurso = None
         self.fecha_seleccionada = None
         self.disponibilidad_actual = None
+        self.offline = False
         self.cargando = False
         self._version = 0
 
@@ -95,7 +100,7 @@ class Calendario(MDScreen):
         barra.add_widget(textos)
         principal.add_widget(barra)
 
-        scroll = MDScrollView()
+        self.scroll = MDScrollView()
         self.contenido = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
         ajustar_ancho(self.contenido)
 
@@ -145,8 +150,8 @@ class Calendario(MDScreen):
         self.lista_horarios = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8))
         self.caja_calendario.add_widget(self.lista_horarios)
 
-        scroll.add_widget(self.contenido)
-        principal.add_widget(scroll)
+        self.scroll.add_widget(self.contenido)
+        principal.add_widget(self.scroll)
         self.add_widget(principal)
 
         self._renderizar_vista()
@@ -166,12 +171,14 @@ class Calendario(MDScreen):
         self.reglas = reglas or {}
         self.cantidad_personas = cantidad_personas or 1
         self.recurso = recurso
-        self.fecha_seleccionada = fecha_seleccionada
         self.disponibilidad_actual = None
         self._version += 1
+        self.scroll.scroll_y = 1
 
         hoy = self._fecha_minima()
-        referencia = fecha_seleccionada or hoy
+        fecha_en_rango = fecha_seleccionada and hoy <= fecha_seleccionada <= self._fecha_maxima()
+        self.fecha_seleccionada = fecha_seleccionada if fecha_en_rango else None
+        referencia = self.fecha_seleccionada or hoy
         self.mes_actual = referencia.month
         self.anio_actual = referencia.year
 
@@ -241,9 +248,9 @@ class Calendario(MDScreen):
         return fecha_hoy_zona(zona)
 
     def _fecha_maxima(self):
-        dias = (self.reglas or {}).get("anticipacion_maxima_dias", 30)
-        if getattr(self, "offline", False):
-            dias = min(dias, 30) if type(dias) is int else 30
+        dias = (self.reglas or {}).get("anticipacion_maxima_dias", HORIZONTE)
+        if self.offline:
+            dias = min(dias, HORIZONTE) if type(dias) is int else HORIZONTE
         return self._fecha_minima() + timedelta(days=dias)
 
     def _renderizar_vista(self):
@@ -273,6 +280,9 @@ class Calendario(MDScreen):
 
         self.btn_volver.opacity = 1
         self.btn_volver.disabled = False
+        self.lbl_horarios_titulo.text = "Horarios disponibles" if self.fecha_seleccionada is None else (
+            f"Horarios para el {formatear_fecha_legible(self.fecha_seleccionada)}"
+        )
         self.contenido.add_widget(self.caja_calendario)
         self.actualizar_mes()
         if self.fecha_seleccionada is None:
@@ -280,7 +290,8 @@ class Calendario(MDScreen):
             self.lista_horarios.add_widget(
                 tarjeta(
                     MDLabel(
-                        text="Toca un día habilitado del calendario para consultar los horarios disponibles.",
+                        text=("Elige un día dentro del periodo guardado de hasta 30 días."
+                              if self.offline else "Elige un día para consultar los horarios disponibles."),
                         adaptive_height=True,
                         theme_text_color="Custom",
                         text_color=GRIS_TEXTO,
@@ -373,6 +384,8 @@ class Calendario(MDScreen):
                 self.calendario.add_widget(boton_dia)
 
     def seleccionar_fecha(self, fecha_dia):
+        if not self._fecha_minima() <= fecha_dia <= self._fecha_maxima():
+            return
         self.fecha_seleccionada = fecha_dia
         self.actualizar_calendario()
         self.consultar_horarios_fecha(fecha_dia)
@@ -400,20 +413,38 @@ class Calendario(MDScreen):
         cantidad = self.cantidad_personas
 
         app = MDApp.get_running_app()
-        offline = getattr(self, "offline", False)
-        ejecutar_con_carga(
-            lambda: app.catalogo.disponibilidad(
-                id_establecimiento,
-                id_servicio,
-                fecha_dia.isoformat(),
-                cantidad,
-                id_recurso,
-                offline=offline,
-            ),
-            lambda resultado: self._al_cargar_disponibilidad(version, fecha_dia, resultado),
-            lambda mensaje: self._al_error_disponibilidad(version, mensaje),
-            "Consultando horarios...",
-        )
+        offline = self.offline
+        reglas = self.reglas
+        zona_horaria = self.establecimiento.get("zona_horaria")
+
+        def consultar():
+            errores, datos = app.catalogo.disponibilidad(
+                id_establecimiento, id_servicio, fecha_dia.isoformat(), cantidad, id_recurso, offline=offline,
+            )
+            if offline and not errores:
+                datos = horarios_guardados_para_dia(datos, fecha_dia, reglas, zona_horaria)
+            return errores, datos
+
+        def completar(resultado):
+            self._al_cargar_disponibilidad(version, fecha_dia, resultado)
+
+        def fallar(mensaje):
+            self._al_error_disponibilidad(version, mensaje)
+
+        if offline:
+            ejecutar_tarea(consultar, completar, fallar)
+        else:
+            ejecutar_con_carga(consultar, completar, fallar, "Consultando horarios...")
+
+    def mostrar_resultados_guardados(self, version, destino):
+        if not self.offline:
+            return
+
+        def desplazar(_):
+            if self._version == version and self.manager and self.manager.current == self.name:
+                self.scroll.scroll_to(destino, padding=16, animate=False)
+
+        Clock.schedule_once(desplazar, 0)
 
     def _al_cargar_disponibilidad(self, version, fecha_dia, resultado):
         if version != self._version:
@@ -424,25 +455,23 @@ class Calendario(MDScreen):
 
         if errores:
             self.disponibilidad_actual = None
-            self.lista_horarios.add_widget(
-                tarjeta(
-                    MDLabel(
-                        text="\n".join(errores),
-                        adaptive_height=True,
-                        theme_text_color="Custom",
-                        text_color=GRIS_TEXTO,
-                    ),
-                    color=BLANCO,
-                )
+            aviso = tarjeta(
+                MDLabel(
+                    text="\n".join(errores),
+                    adaptive_height=True,
+                    theme_text_color="Custom",
+                    text_color=GRIS_TEXTO,
+                ),
+                color=BLANCO,
             )
+            self.lista_horarios.add_widget(aviso)
+            self.mostrar_resultados_guardados(version, aviso)
             return
 
         self.disponibilidad_actual = datos
-        if getattr(self, "offline", False):
-            from services.fechas import mostrar_fecha_hora
-            fecha = mostrar_fecha_hora((datos or {}).get("consultado_en"), dispositivo=True)
+        if self.offline:
             self.lista_horarios.add_widget(MDLabel(
-                text=f"Disponibilidad consultada el {fecha}. Los horarios pueden haber cambiado.",
+                text="La disponibilidad se verificará al recuperar la conexión.",
                 adaptive_height=True,
             ))
         horarios = (datos or {}).get("horarios") or []
@@ -450,19 +479,23 @@ class Calendario(MDScreen):
         modo = (datos or {}).get("modo_asignacion") or (self.reglas or {}).get("modo_asignacion", "manual")
 
         if not horarios:
-            self.lista_horarios.add_widget(
-                tarjeta(
-                    MDLabel(
-                        text="No hay horarios disponibles para esta fecha. Prueba con otro día.",
-                        adaptive_height=True,
-                        theme_text_color="Custom",
-                        text_color=GRIS_TEXTO,
-                    ),
-                    color=BLANCO,
-                )
+            aviso = tarjeta(
+                MDLabel(
+                    text=("La disponibilidad guardada no muestra horarios para este día."
+                          if self.offline else "No hay horarios disponibles para esta fecha. Prueba con otro día."),
+                    adaptive_height=True,
+                    theme_text_color="Custom",
+                    text_color=GRIS_TEXTO,
+                ),
+                color=BLANCO,
             )
+            self.lista_horarios.add_widget(aviso)
+            self.mostrar_resultados_guardados(version, aviso)
             return
 
+        formulario = self.manager.get_screen("formulario")
+        seleccionado = formulario.horario_seleccionado if formulario.fecha_seleccionada == fecha_dia else None
+        destino = None
         for horario in horarios:
             inicio = formatear_hora_iso(horario["fecha_inicio"], zona)
             termino = formatear_hora_iso(horario["fecha_termino"], zona)
@@ -470,25 +503,26 @@ class Calendario(MDScreen):
             etiqueta = f"{inicio} – {termino}"
             if modo == "automatica":
                 etiqueta += f"  ({cupos} disponible{'s' if cupos != 1 else ''})"
-            boton = boton_contorno(
-                etiqueta,
-                AZUL,
-                lambda *_, h=horario: self._elegir_horario(fecha_dia, datos, h),
-                icono="clock-outline",
-            )
+            accion = lambda *_, h=horario: self._elegir_horario(fecha_dia, datos, h)
+            elegido = seleccionado and horario["fecha_inicio"] == seleccionado["fecha_inicio"]
+            boton = (boton_principal(etiqueta, accion, icono="check") if elegido
+                     else boton_contorno(etiqueta, AZUL, accion, icono="clock-outline"))
             self.lista_horarios.add_widget(boton)
+            if destino is None or elegido:
+                destino = boton
+        self.mostrar_resultados_guardados(version, destino)
 
     def _al_error_disponibilidad(self, version, mensaje):
         if version != self._version:
             return
         self.cargando = False
         self.lista_horarios.clear_widgets()
-        self.lista_horarios.add_widget(
-            tarjeta(
-                MDLabel(text=mensaje, adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO),
-                color=BLANCO,
-            )
+        aviso = tarjeta(
+            MDLabel(text=mensaje, adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO),
+            color=BLANCO,
         )
+        self.lista_horarios.add_widget(aviso)
+        self.mostrar_resultados_guardados(version, aviso)
 
     def _elegir_horario(self, fecha_dia, datos_disponibilidad, horario):
         formulario = self.manager.get_screen("formulario")

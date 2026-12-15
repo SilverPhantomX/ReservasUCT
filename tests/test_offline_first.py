@@ -149,6 +149,201 @@ class OfflineTest(unittest.TestCase):
         self.assertIsNone(seleccionar_disponibilidad(horarios, 2, None))
         self.assertIsNone(seleccionar_disponibilidad(horarios, 1, 3))
 
+    def test_horarios_guardados_respetan_dia_local_y_anticipacion(self):
+        from datetime import date, datetime, timezone
+        from services.catalogo_service import horarios_guardados_para_dia
+
+        util = {"fecha_inicio": "2026-12-16T02:00:00Z", "fecha_termino": "2026-12-16T03:00:00Z"}
+        anterior = dict(util, fecha_inicio="2026-12-16T00:45:00Z")
+        otro_dia = dict(util, fecha_inicio="2026-12-16T03:30:00Z", fecha_termino="2026-12-16T04:30:00Z")
+        invalido = dict(util, fecha_inicio="2026-12-15T22:00:00")
+        with patch("services.catalogo_service.datetime", wraps=datetime) as reloj:
+            reloj.now.return_value = datetime(2026, 12, 16, 0, 30, tzinfo=timezone.utc)
+            filtrados = horarios_guardados_para_dia(
+                {"horarios": [anterior, util, otro_dia, invalido]},
+                date(2026, 12, 15), {"anticipacion_minima_minutos": 30}, "America/Santiago",
+            )
+        self.assertEqual(filtrados["horarios"], [util])
+
+    def test_formulario_recupera_horario_preparado_y_sincroniza_el_mismo_inicio(self):
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo
+        from kivy.app import App
+        from kivy.base import EventLoop
+        from kivy.clock import Clock
+        from kivy.core.window import Window
+        from kivy.input.motionevent import MotionEvent
+        from main import MiApp
+        from services.logging_seguro import cerrar_logging
+        from services.solicitudes_offline import Solicitudes
+        from views.componentes import BotonAncho, visible_en_scroll
+
+        self.addCleanup(setattr, App, "_running_app", App.get_running_app())
+        app = MiApp()
+        app._user_data_dir = str(self.raiz)
+        app.root = app.build()
+        self.addCleanup(cerrar_logging)
+        Window.add_widget(app.root)
+        self.addCleanup(Window.remove_widget, app.root)
+        tamano = Window.size
+        self.addCleanup(setattr, Window, "size", tamano)
+        Window.size = (400, 500)
+        app.sesion = self.sesion
+        app.solicitudes.sesion = self.sesion
+        zona = ZoneInfo("America/Santiago")
+        hoy = ahora().astimezone(zona).date()
+        fecha = hoy + timedelta(days=2)
+        fecha_vacia = fecha + timedelta(days=1)
+        inicio = datetime.combine(fecha, time(11), zona)
+        fin = inicio + timedelta(minutes=45)
+        sede = {"id_establecimiento": 7, "nombre": "Sala", "zona_horaria": zona.key,
+                "activo": True, "publicado": True}
+        servicios = [{"id_servicio": n, "nombre": f"Servicio {n}", "duracion_minutos": d,
+                      "precio": "1000", "moneda": "CLP"} for n, d in ((9, 60), (10, 45))]
+        recursos = [{"id_recurso": n, "nombre": f"Sala {n}", "tipo": "Sala", "capacidad": c}
+                    for n, c in ((3, 2), (5, 6))]
+        reglas = {"modo_asignacion": "manual", "anticipacion_maxima_dias": 30, "permite_acompanantes": True}
+
+        def disponibilidad(sitio, servicio, dia, cantidad, recurso=None):
+            candidatos = [r for r in recursos if r["capacidad"] >= cantidad
+                          and (recurso is None or r["id_recurso"] == recurso)]
+            horarios = [{"fecha_inicio": inicio.astimezone(timezone.utc).isoformat(), "fecha_termino": fin.isoformat(),
+                         "recursos": candidatos, "cantidad_recursos_disponibles": len(candidatos)}
+                        ] if dia == fecha.isoformat() and servicio == 10 and candidatos else []
+            return [], {"fecha": dia, "id_establecimiento": sitio, "id_servicio": servicio,
+                        "zona_horaria": zona.key, "modo_asignacion": "manual",
+                        "cantidad_personas": cantidad, "duracion_minutos": 45 if servicio == 10 else 60,
+                        "horarios": horarios}
+
+        def ejecutar(tarea, completar, fallar, *_):
+            completar(tarea())
+
+        def cuadros(n=8):
+            for _ in range(n):
+                Clock.tick()
+                Clock.tick_draw()
+
+        def esperar(predicado):
+            for _ in range(60):
+                if predicado():
+                    return
+                cuadros(1)
+            self.assertTrue(predicado())
+
+        class Toque(MotionEvent):
+            def depack(self, posicion):
+                self.sx, self.sy = posicion
+                super().depack(posicion)
+
+        def pulsar_borde(boton):
+            x, y = boton.to_window(boton.right - 8, boton.center_y)
+            posicion = x / (Window.width - 1), y / (Window.height - 1)
+            toque = Toque("prueba", 1, posicion, is_touch=True, type_id="touch")
+            toque.profile = ["pos"]
+            EventLoop.post_dispatch_input("begin", toque)
+            EventLoop.post_dispatch_input("end", toque)
+            esperar(lambda: app.sm.current == "formulario")
+
+        catalogo = app.catalogo
+        with (
+            patch("services.catalogo_service.cargar_detalle_establecimiento",
+                  return_value=(sede, [], servicios, reglas)),
+            patch("services.preparacion_offline.PAUSA", 0),
+            patch("services.preparacion_offline.obtener_disponibilidad", side_effect=disponibilidad) as descargar,
+            patch("services.preparacion_offline.obtener_recursos_establecimiento", return_value=([], recursos)),
+            patch("views.detalle_establecimiento.ejecutar_con_carga", side_effect=ejecutar),
+            patch.object(catalogo.preparador, "programar", side_effect=catalogo.preparador.preparar),
+        ):
+            detalle = app.sm.get_screen("detalle_establecimiento")
+            detalle.seleccionar_establecimiento(sede)
+            app.sm.current = detalle.name
+            cuadros(3)
+            self.assertEqual(catalogo.preparador.estado(7), "Disponible sin conexión")
+            self.assertEqual(descargar.call_count, 62)
+
+        fecha_no_descargada = fecha_vacia + timedelta(days=1)
+        def dejar_descarga_parcial(datos):
+            datos["dias"].pop(fecha_no_descargada.isoformat())
+            return datos
+        catalogo.preparador.archivo(7).actualizar({}, dejar_descarga_parcial)
+
+        self.error = ConnectionError()
+        app.sesion.restaurar()
+        app.catalogo = type(catalogo)(self.raiz)
+        with (
+            patch("views.detalle_establecimiento.ejecutar_con_carga", side_effect=ejecutar),
+            patch("views.formulario.ejecutar_con_carga", side_effect=ejecutar),
+            patch("views.calendario.ejecutar_con_carga", side_effect=ejecutar),
+            patch("views.calendario.ejecutar_tarea", side_effect=ejecutar),
+            patch("services.catalogo_service.obtener_disponibilidad") as red,
+            patch("services.catalogo_service.obtener_recursos_establecimiento") as recursos_red,
+        ):
+            detalle.cargar_datos(forzar=True)
+            detalle.btn_reservar.dispatch("on_release")
+            formulario = app.sm.get_screen("formulario")
+            self.assertEqual(app.sm.current, formulario.name)
+            formulario._seleccionar_servicio(formulario.servicios[1])
+            self.assertEqual(len(formulario.recursos), 2)
+            formulario._seleccionar_recurso(formulario.recursos[0])
+            formulario.cambiar_personas(2)
+            self.assertEqual(formulario.recurso_actual["id_recurso"], 5)
+            self.assertTrue(formulario.btn_confirmar.disabled)
+            formulario.btn_fecha.dispatch("on_release")
+            calendario = app.sm.current_screen
+            esperar(lambda: not app.sm.transition.is_active)
+            calendario.seleccionar_fecha(fecha_vacia)
+            self.assertFalse(any(isinstance(v, BotonAncho) for v in calendario.lista_horarios.children))
+            self.assertEqual(calendario.disponibilidad_actual["horarios"], [])
+            calendario.seleccionar_fecha(fecha_no_descargada)
+            self.assertIsNone(calendario.disponibilidad_actual)
+            calendario.seleccionar_fecha(hoy + timedelta(days=31))
+            self.assertEqual(calendario.fecha_seleccionada, fecha_no_descargada)
+            calendario.seleccionar_fecha(fecha)
+            cuadros()
+            boton = next(v for v in calendario.lista_horarios.children if isinstance(v, BotonAncho))
+            self.assertFalse(boton.disabled)
+            self.assertEqual(boton.etiqueta.text, "11:00 – 11:45")
+            self.assertTrue(visible_en_scroll(boton, calendario.scroll))
+            pulsar_borde(boton)
+            self.assertEqual(app.sm.current, formulario.name)
+            self.assertFalse(formulario.btn_horario.disabled)
+            self.assertFalse(formulario.btn_confirmar.disabled)
+            self.assertEqual(formulario.txt_horario.text, "Horario: 11:00 – 11:45")
+            formulario.guardar_solicitud()
+            red.assert_not_called()
+            recursos_red.assert_not_called()
+
+        reinicio = self.nueva()
+        reinicio.restaurar()
+        self.assertTrue(reinicio.acceso_local())
+        cola = Solicitudes(reinicio)
+        datos = cola.listar()[0]["datos"]
+        self.assertEqual(datos["fecha_inicio"], inicio.astimezone(timezone.utc).isoformat())
+        self.assertEqual((datos["id_servicio"], datos["id_recurso"], datos["cantidad_personas"]), (10, 5, 3))
+        self.error = None
+        reinicio.restaurar()
+        with patch.object(reinicio, "post", return_value=respuesta(201, {"id_reserva": 22})) as enviar:
+            self.assertEqual(cola.sincronizar(), 1)
+            self.assertEqual(cola.sincronizar(), 0)
+            enviar.assert_called_once_with("/establecimientos/7/reservas", datos=datos)
+
+        app.sesion = reinicio
+        with (
+            patch("views.formulario.ejecutar_con_carga", side_effect=ejecutar),
+            patch("views.calendario.ejecutar_con_carga", side_effect=ejecutar),
+            patch("services.catalogo_service.obtener_disponibilidad", side_effect=disponibilidad) as red,
+            patch("services.catalogo_service.obtener_recursos_establecimiento", return_value=([], recursos)),
+        ):
+            app.sm.current = formulario.name
+            formulario.cambiar_conexion(False)
+            formulario._seleccionar_recurso(recursos[-1])
+            formulario.btn_fecha.dispatch("on_release")
+            calendario.seleccionar_fecha(fecha)
+            boton = next(v for v in calendario.lista_horarios.children if isinstance(v, BotonAncho))
+            boton.dispatch("on_release")
+            self.assertEqual(formulario.txt_horario.text, "Horario: 11:00 – 11:45")
+            red.assert_called_once_with(7, 10, fecha.isoformat(), 3, 5)
+
     def test_privado_corrupto_se_conserva_y_no_cruza_ambitos(self):
         archivo = ArchivoPrivado(self.raiz, "prueba.json", "cuenta41")
         archivo.actualizar(lambda _: {"dato": "privado"})

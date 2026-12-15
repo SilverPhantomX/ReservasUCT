@@ -243,6 +243,8 @@ class FormularioScreen(MDScreen):
         )
         self.variante_confirmar = None
         self.caja_formulario.add_widget(self.btn_confirmar)
+        self.campo_motivo.bind(text=self.actualizar_boton_guardar)
+        self.campo_observaciones.bind(text=self.actualizar_boton_guardar)
         self.caja_formulario.add_widget(
             boton_contorno("VER MIS RESERVAS", AZUL, lambda *_: setattr(self.manager, "current", "reservas"))
         )
@@ -443,6 +445,10 @@ class FormularioScreen(MDScreen):
         else:
             self.lbl_titulo_motivo.text = "Motivo de la reserva (opcional)"
             self.hint_motivo.text = "Motivo de la reserva (opcional)"
+        self.actualizar_boton_guardar()
+
+    def actualizar_boton_guardar(self, *_):
+        self.btn_confirmar.disabled = bool(getattr(self, "offline", False) and self._validar_formulario())
 
     def _capacidad_maxima_actual(self):
         if self.reglas.get("modo_asignacion", "manual") == "manual" and self.recursos:
