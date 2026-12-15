@@ -95,7 +95,8 @@ class OfflineTest(unittest.TestCase):
         self.addCleanup(setattr, App, "_running_app", App.get_running_app())
         app = MiApp()
         app._user_data_dir = str(self.raiz)
-        app.root = app.build()
+        with patch("services.analytics_service.platform", "linux"):
+            app.root = app.build()
         self.addCleanup(cerrar_logging)
         self.error = ConnectionError()
         errores = app.sesion.restaurar()
@@ -106,6 +107,20 @@ class OfflineTest(unittest.TestCase):
         self.assertGreater(app.aviso_offline.height, 0)
         self.assertFalse(app.barra.disabled)
         self.assertFalse(app.sesion.esta_activa())
+        self.assertFalse(app.sm.has_screen("diagnostico"))
+
+        app.analitica.iniciar_sesion()
+        anteriores = app.analitica.consultar_eventos()
+        perfil = app.sm.get_screen("perfil")
+        with patch("views.reserva_view.ReservaScreen.cargar"):
+            app.sm.current = "perfil"
+            perfil.ir_a_reservas()
+        self.assertEqual(app.sm.current, "reservas")
+        with patch("views.perfil_view.ejecutar_con_carga", side_effect=lambda tarea, terminar, *_: terminar(tarea())):
+            perfil.cerrar_sesion()
+        self.assertEqual(app.sm.current, "login")
+        self.assertEqual(app.analitica.consultar_eventos(), anteriores)
+        app.analitica.cerrar()
 
     def test_preparacion_por_establecimiento_conserva_avance_y_reutiliza_recursos(self):
         from datetime import date, datetime, timezone

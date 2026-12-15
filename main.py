@@ -12,7 +12,6 @@ from kivy.uix.screenmanager import NoTransition
 from kivy.clock import Clock
 from services.analytics_service import AnaliticaLocal
 from services.catalogo_service import CatalogoService
-from services.diagnostico_service import Diagnostico
 from services.logging_seguro import cerrar_logging, configurar_logging
 from services.persistencia_local import PreferenciasLocales
 from services.remote_config import ConfiguracionRemota
@@ -31,7 +30,6 @@ from views.confirmacion_reserva import ConfirmacionReservaScreen
 from views.compatibilidad_android import configurar_graficos
 from views.reserva_view import ReservaScreen
 from views.detalle_reserva import DetalleReservaScreen
-from views.diagnostico import DiagnosticoScreen
 from views.perfil_view import PerfilView
 from views.barra_navegacion import BarraNavegacion
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -54,12 +52,11 @@ class MiApp(MDApp):
         self.sesion = SesionOffline(self.user_data_dir)
         self.conexion = ControlConexion(self, sondeo_usuario=True)
         self.catalogo = CatalogoService(self.user_data_dir)
-        self.analitica = AnaliticaLocal(self.user_data_dir, "usuario")
+        self.analitica = AnaliticaLocal(self.user_data_dir, "usuario", proyecto=Path(__file__).resolve().parent)
         self.cambios_solicitudes = 0
         self.solicitudes = Solicitudes(
             self.sesion, lambda evento: Clock.schedule_once(lambda _: self.analitica.registrar(evento), 0),
         )
-        self.diagnostico = Diagnostico(self.user_data_dir, self.analitica)
         self.configuracion_remota = ConfiguracionRemota(
             self.user_data_dir, Path(__file__).with_name("data") / "remote_config.json", "usuario",
         )
@@ -84,7 +81,6 @@ class MiApp(MDApp):
         sm.add_widget(ReservaScreen(name='reservas'))
         sm.add_widget(DetalleReservaScreen(name='detalle_reserva'))
         sm.add_widget(PerfilView(name='perfil'))
-        sm.add_widget(DiagnosticoScreen(name='diagnostico'))
         sm.current = 'carga'
         self.sm = sm
         self.barra = BarraNavegacion(sm, lambda: self.sesion.esta_activa() or self.sin_conexion())

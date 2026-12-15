@@ -77,7 +77,6 @@ class PerfilView(MDScreen):
         contenido.add_widget(cabecera)
         contenido.add_widget(resumen)
         contenido.add_widget(cuenta)
-        contenido.add_widget(boton_enlace("Diagnóstico", self.abrir_diagnostico))
         contenido.add_widget(boton_contorno("CERRAR SESIÓN", GUINDA, self.preguntar_cerrar_sesion,
                                             icono="logout"))
 
@@ -92,10 +91,6 @@ class PerfilView(MDScreen):
     def on_enter(self, *args):
         if not self.cargado:
             self.actualizar()
-
-    def abrir_diagnostico(self, *args):
-        if MDApp.get_running_app().sesion.esta_activa():
-            self.manager.current = "diagnostico"
 
     def actualizar(self):
         if self.cargando:

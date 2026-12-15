@@ -1,4 +1,7 @@
 .venv/
+analytics_events.json
+analytics_events.lock
+/data/*.tmp
 __pycache__/
 *.pyc
 .vscode
