@@ -56,12 +56,12 @@ class ArchivoJSON:
                 raise
             return defecto
 
-    def actualizar(self, defecto, transformar):
+    def actualizar(self, defecto, transformar, *, estricto=False):
         temporal = None
         try:
             self.ruta.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with bloquear_archivo(self.candado):
-                datos = transformar(self._leer(defecto))
+                datos = transformar(self._leer(defecto, estricto=estricto))
                 with NamedTemporaryFile(
                     mode="w", encoding="utf-8", dir=self.ruta.parent, suffix=".tmp", delete=False
                 ) as archivo:

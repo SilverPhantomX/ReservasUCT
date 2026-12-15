@@ -80,6 +80,7 @@ class ReservaScreen(MDScreen):
 
         raiz = MDBoxLayout(orientation="vertical")
         raiz.add_widget(banner("Mis reservas", "Próximas e historial", accion=self.cargar))
+        raiz.add_widget(boton_contorno("Pendientes de sincronización", AZUL, self.abrir_solicitudes))
 
         # Zona fija: pestañas (próximas / historial) y filtro por estado
         filtros = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(4),
@@ -112,8 +113,21 @@ class ReservaScreen(MDScreen):
         self.cargar()
 
     def cargar(self, *args):
+        app = MDApp.get_running_app()
+        if args:
+            app.revisar_conexion(forzar=True)
+        if getattr(app.sesion, "acceso_local", lambda: False)():
+            self.abrir_solicitudes()
+            return
         if self.cargando:
             return
+
+        self._cargar_en_linea()
+
+    def abrir_solicitudes(self, *_):
+        self.manager.current = "offline"
+
+    def _cargar_en_linea(self):
         self.cargando = True
         if not self.cargado:
             self._mensaje("Cargando tus reservas...")

@@ -31,7 +31,7 @@ class InicioScreen(MDScreen):
         self._buscar_trigger = Clock.create_trigger(self._buscar_programada, 0.35)
 
         base = MDBoxLayout(orientation='vertical')
-        base.add_widget(banner('Turtly', 'Encuentra y reserva tu próximo lugar', accion=self.cargar))
+        base.add_widget(banner('Turtly', 'Encuentra y reserva tu próximo lugar', accion=self.actualizar_catalogo))
 
         # Zona fija: saludo, buscador y categorías. La lista de abajo es la que se desplaza.
         cabecera = MDBoxLayout(orientation='vertical', adaptive_height=True,
@@ -46,6 +46,7 @@ class InicioScreen(MDScreen):
         cabecera.add_widget(self.filtros)
         self.cabecera = cabecera
         self.acceder = boton_enlace('Iniciar sesión', lambda *_: setattr(self.manager, 'current', 'login'))
+        self.datos_offline = boton_enlace('Datos guardados y solicitudes', lambda *_: setattr(self.manager, 'current', 'offline'))
         base.add_widget(self.cabecera)
 
         scroll = MDScrollView()
@@ -74,11 +75,18 @@ class InicioScreen(MDScreen):
         sesion = MDApp.get_running_app().sesion
         usuario = sesion.usuario or {}
         activa = sesion.esta_activa()
+        offline = getattr(sesion, "acceso_local", lambda: False)()
         self.saludo.text = 'Hola, ' + usuario.get('nombre', '') if activa else 'Catálogo guardado'
         if activa and self.acceder.parent is not None:
             self.cabecera.remove_widget(self.acceder)
-        elif not activa and self.acceder.parent is None:
+        elif not activa and not offline and self.acceder.parent is None:
             self.cabecera.add_widget(self.acceder)
+        if offline and self.acceder.parent is not None:
+            self.cabecera.remove_widget(self.acceder)
+        if offline and self.datos_offline.parent is None:
+            self.cabecera.add_widget(self.datos_offline)
+        elif not offline and self.datos_offline.parent is not None:
+            self.cabecera.remove_widget(self.datos_offline)
         cambio_sesion = self._sesion_activa != activa
         self._sesion_activa = activa
         if not self.lista.children or cambio_sesion:
@@ -119,6 +127,10 @@ class InicioScreen(MDScreen):
         self._invalidar()
         self._iniciar_busqueda()
 
+    def actualizar_catalogo(self):
+        MDApp.get_running_app().revisar_conexion(forzar=True)
+        self.cargar()
+
     def reiniciar_filtros(self, *args):
         """Borra el texto y vuelve a 'Todas' las categorías."""
         self._silencio = True
@@ -155,6 +167,8 @@ class InicioScreen(MDScreen):
 
         def tarea():
             try:
+                if getattr(app.sesion, "acceso_local", lambda: False)():
+                    return app.catalogo._lista_guardada(nombre, categoria, offset, visitados=True)
                 return app.catalogo.consultar_lista(
                     nombre, categoria, offset, cargar_categorias, solo_guardado=solo_guardado,
                 )

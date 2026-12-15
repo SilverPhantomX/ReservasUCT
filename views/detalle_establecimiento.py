@@ -264,24 +264,26 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.lbl_barra_titulo.text = nombre
         self.lbl_barra_subtitulo.text = categoria or "Detalle y servicios"
         guardado = self.actualizado_en is not None
+        self.btn_reservar.etiqueta.text = "Preparar solicitud" if guardado else "RESERVAR EN ESTE ESTABLECIMIENTO"
         if guardado:
             self.contenido.add_widget(tarjeta(
                 MDLabel(
-                    text=f"{aviso_catalogo_guardado(self.actualizado_en)} Conéctate para reservar.",
+                    text=f"{aviso_catalogo_guardado(self.actualizado_en)} La disponibilidad no está garantizada.",
                     adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO,
                 ),
                 color=AZUL_SUAVE,
             ))
 
         # Imagen principal / portada
-        portada = url_portada(self.imagenes)
+        portada = (MDApp.get_running_app().catalogo.portadas.disponible(est.get("id_establecimiento"), self.imagenes)
+                   if guardado else url_portada(self.imagenes))
         self.contenido.add_widget(Portada(url=portada, size_hint_y=None, height=dp(180)))
 
         # Galería adicional si hay más imágenes
         extras = [
             img.get("imagen_url")
             for img in self.imagenes
-            if img.get("imagen_url") and img.get("imagen_url") != portada
+            if not guardado and img.get("imagen_url") and img.get("imagen_url") != portada
             and str(img.get("imagen_url")).startswith(("http://", "https://"))
         ]
         if extras:
@@ -362,7 +364,7 @@ class DetalleEstablecimientoScreen(MDScreen):
             )
             self.btn_reservar.disabled = True
         else:
-            self.btn_reservar.disabled = guardado
+            self.btn_reservar.disabled = guardado and not self.puede_preparar_offline()
             for servicio in self.servicios:
                 self.contenido.add_widget(self._construir_tarjeta_servicio(servicio, guardado=guardado))
 
@@ -467,7 +469,8 @@ class DetalleEstablecimientoScreen(MDScreen):
 
     def iniciar_reserva(self, servicio=None):
         app = MDApp.get_running_app()
-        if self.cargando or self.actualizado_en is not None or not app.sesion.esta_activa():
+        offline = self.actualizado_en is not None
+        if self.cargando or (offline and not self.puede_preparar_offline()) or (not offline and not app.sesion.esta_activa()):
             return
         if not self.servicios:
             mostrar_dialogo("Sin servicios", "Este establecimiento aún no tiene servicios disponibles.")
@@ -479,9 +482,17 @@ class DetalleEstablecimientoScreen(MDScreen):
             servicios=self.servicios,
             reglas=self.reglas,
             servicio_inicial=servicio_inicial,
+            offline=offline,
         )
         self.manager.current = "formulario"
-        app.analitica.registrar("flujo_reserva_iniciado")
+        if not offline:
+            app.analitica.registrar("flujo_reserva_iniciado")
+
+    def puede_preparar_offline(self):
+        sesion = MDApp.get_running_app().sesion
+        return (getattr(sesion, "acceso_local", lambda: False)()
+                and self.reglas.get("modo_asignacion") in {"manual", "automatica"}
+                and bool(self.servicios) and all("id_servicio" in s for s in self.servicios))
 
     def volver_inicio(self, *args):
         self.manager.current = "inicio"

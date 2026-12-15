@@ -2,6 +2,7 @@ import calendar
 from datetime import datetime, timedelta
 
 from kivy.metrics import dp
+from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDButton, MDButtonIcon, MDButtonText, MDIconButton
 from kivymd.uix.gridlayout import MDGridLayout
@@ -13,7 +14,6 @@ from services.reserva_service import (
     fecha_hoy_zona,
     formatear_fecha_legible,
     formatear_hora_iso,
-    obtener_disponibilidad,
 )
 from views.componentes import (
     ajustar_ancho,
@@ -343,13 +343,16 @@ class Calendario(MDScreen):
         id_recurso = self.recurso.get("id_recurso") if self.recurso else None
         cantidad = self.cantidad_personas
 
+        app = MDApp.get_running_app()
+        offline = getattr(self, "offline", False)
         ejecutar_con_carga(
-            lambda: obtener_disponibilidad(
+            lambda: app.catalogo.disponibilidad(
                 id_establecimiento,
                 id_servicio,
                 fecha_dia.isoformat(),
                 cantidad,
                 id_recurso,
+                offline=offline,
             ),
             lambda resultado: self._al_cargar_disponibilidad(version, fecha_dia, resultado),
             lambda mensaje: self._al_error_disponibilidad(version, mensaje),
@@ -379,6 +382,13 @@ class Calendario(MDScreen):
             return
 
         self.disponibilidad_actual = datos
+        if getattr(self, "offline", False):
+            from services.fechas import mostrar_fecha_hora
+            fecha = mostrar_fecha_hora((datos or {}).get("consultado_en"), dispositivo=True)
+            self.lista_horarios.add_widget(MDLabel(
+                text=f"Disponibilidad consultada el {fecha}. Los horarios pueden haber cambiado.",
+                adaptive_height=True,
+            ))
         horarios = (datos or {}).get("horarios") or []
         zona = (datos or {}).get("zona_horaria") or (self.establecimiento or {}).get("zona_horaria")
         modo = (datos or {}).get("modo_asignacion") or (self.reglas or {}).get("modo_asignacion", "manual")

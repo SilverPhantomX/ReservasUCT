@@ -141,7 +141,7 @@ class PerfilView(MDScreen):
     def preguntar_cerrar_sesion(self, *args):
         mostrar_dialogo(
             "¿Cerrar sesión?",
-            "Tendrás que volver a ingresar tu correo y contraseña.",
+            "Tendrás que volver a ingresar tus credenciales. Las solicitudes locales de esta cuenta, si existen, se eliminarán.",
             [
                 ("CANCELAR", None),
                 ("CERRAR SESIÓN", self.cerrar_sesion)
@@ -167,6 +167,7 @@ class PerfilView(MDScreen):
         self.manager.get_screen("reservas").limpiar()
         self.manager.get_screen("detalle_reserva").limpiar()
         self.manager.current = "login"
+        MDApp.get_running_app().estado_conexion(False, 0, False, False)
 
     def limpiar(self):
         """Olvida los datos mostrados para que el próximo usuario vea los suyos."""

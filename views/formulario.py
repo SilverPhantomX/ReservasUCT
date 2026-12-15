@@ -8,7 +8,6 @@ from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
 
-from services.establecimiento_service import obtener_recursos_establecimiento
 from services.reserva_service import (
     crear_reserva,
     formatear_fecha_legible,
@@ -256,8 +255,9 @@ class FormularioScreen(MDScreen):
         self.add_widget(raiz)
         self._renderizar_contenedor()
 
-    def configurar_reserva(self, establecimiento, servicios, reglas, servicio_inicial=None):
+    def configurar_reserva(self, establecimiento, servicios, reglas, servicio_inicial=None, *, offline=False, editar=None):
         """Inicializa el formulario con el establecimiento, servicios y reglas obtenidos de la API."""
+        self.offline, self.solicitud_editada = offline, editar
         self.establecimiento = establecimiento
         self.servicios = servicios or []
         self.reglas = reglas or {}
@@ -276,12 +276,30 @@ class FormularioScreen(MDScreen):
         self._renderizar_contenedor()
         self._cargar_recursos_si_corresponde()
 
+    def editar_solicitud(self, ficha, solicitud):
+        datos = solicitud["datos"]
+        servicio = next((s for s in ficha.servicios or [] if s.get("id_servicio") == datos["id_servicio"]), None)
+        if not servicio or ficha.reglas.get("modo_asignacion") not in {"manual", "automatica"}:
+            mostrar_dialogo("Copia incompleta", "Consulta el establecimiento con conexión antes de editar.")
+            return False
+        self.configurar_reserva(ficha.establecimiento, ficha.servicios, ficha.reglas, servicio,
+                                offline=True, editar=solicitud["id"])
+        self.cantidad_personas = datos["cantidad_personas"]
+        self.campo_motivo.text = datos.get("motivo") or ""
+        self.campo_observaciones.text = datos.get("observaciones") or ""
+        self._cargar_recursos_si_corresponde()
+        self._actualizar_campos_reglas()
+        return True
+
     def on_pre_enter(self, *args):
         self._renderizar_contenedor()
         self.actualizar_configuracion(registrar=False)
 
     def actualizar_configuracion(self, _dt=0, *, registrar=True):
         if self.manager.current != self.name or not self._tiene_contexto():
+            return
+        if self.offline:
+            self.texto_confirmar.text = "Guardar solicitud"
             return
         app = MDApp.get_running_app()
         app.configuracion_remota.recargar()
@@ -451,8 +469,10 @@ class FormularioScreen(MDScreen):
         self.lbl_estado_recurso.text = "Cargando recursos compatibles..."
         self.btn_recurso.disabled = True
 
+        app = MDApp.get_running_app()
+        offline = self.offline
         ejecutar_con_carga(
-            lambda: obtener_recursos_establecimiento(id_est, id_srv, cantidad),
+            lambda: app.catalogo.recursos(id_est, id_srv, cantidad, offline=offline),
             lambda resultado: self._al_cargar_recursos(version, resultado),
             lambda mensaje: self._al_error_recursos(version, mensaje),
             "Cargando recursos...",
@@ -571,6 +591,7 @@ class FormularioScreen(MDScreen):
             mostrar_dialogo("Falta recurso", "Primero selecciona un recurso disponible.")
             return
         calendario = self.manager.get_screen("calendario")
+        calendario.offline = self.offline
         calendario.configurar_contexto(
             establecimiento=self.establecimiento,
             servicio=self.servicio_actual,
@@ -608,7 +629,8 @@ class FormularioScreen(MDScreen):
     def solicitar_confirmacion(self, *args):
         if self.procesando:
             return
-        MDApp.get_running_app().analitica.registrar_variante(self.variante_confirmar)
+        if not self.offline:
+            MDApp.get_running_app().analitica.registrar_variante(self.variante_confirmar)
         errores = self._validar_formulario()
         if errores:
             mostrar_dialogo("Revisa los datos", "\n".join(errores))
@@ -636,6 +658,10 @@ class FormularioScreen(MDScreen):
         if motivo:
             resumen += f"\nMotivo: {motivo}"
 
+        if self.offline:
+            mostrar_dialogo("Guardar solicitud", resumen + "\nLa disponibilidad se verificará al sincronizar.",
+                            [("Volver", None), ("Guardar solicitud", self.guardar_solicitud)])
+            return
         mostrar_dialogo(
             "Confirmar reserva",
             resumen,
@@ -644,6 +670,48 @@ class FormularioScreen(MDScreen):
                 ("CONFIRMAR", self.enviar_reserva),
             ],
         )
+
+    def guardar_solicitud(self):
+        from services.solicitudes_offline import ahora, inicio_utc, timedelta
+        app = MDApp.get_running_app()
+        if self.procesando or not self.offline or self._validar_formulario():
+            return
+        inicio = self.horario_seleccionado["fecha_inicio"]
+        try:
+            anticipacion = inicio_utc(inicio) - ahora()
+            minimo = timedelta(minutes=self.reglas.get("anticipacion_minima_minutos", 0))
+            maximo = timedelta(days=self.reglas.get("anticipacion_maxima_dias", 30))
+            if not minimo <= anticipacion <= maximo:
+                raise ValueError("La fecha está fuera del plazo de reserva guardado.")
+            if self.recurso_actual and self.cantidad_personas > self.recurso_actual["capacidad"]:
+                raise ValueError("La cantidad supera la capacidad guardada.")
+            if not self.recurso_actual and not self.horario_seleccionado.get("cantidad_recursos_disponibles"):
+                raise ValueError("El horario guardado no tiene recursos compatibles.")
+        except (KeyError, TypeError, ValueError) as error:
+            mostrar_dialogo("Revisa el horario", str(error))
+            return
+        datos = {"id_servicio": self.servicio_actual["id_servicio"], "fecha_inicio": inicio,
+                 "cantidad_personas": self.cantidad_personas, "motivo": self.campo_motivo.text.strip(),
+                 "observaciones": self.campo_observaciones.text.strip()}
+        if self.recurso_actual:
+            datos["id_recurso"] = self.recurso_actual["id_recurso"]
+        resumen = {"establecimiento": self.establecimiento["nombre"], "servicio": self.servicio_actual["nombre"],
+                   "recurso": self.recurso_actual["nombre"] if self.recurso_actual else "Asignación automática",
+                   "zona": self.establecimiento.get("zona_horaria")}
+        id_establecimiento, local = self.establecimiento["id_establecimiento"], self.solicitud_editada
+        cuenta = app.sesion.identidad
+        self.procesando = True
+        def terminar(_):
+            self.procesando = False
+            app.analitica.registrar("solicitud_offline_editada" if local else "solicitud_offline_creada")
+            self.manager.current = "offline"
+        def fallar(mensaje):
+            self.procesando = False
+            mostrar_dialogo("No se pudo guardar", mensaje)
+        ejecutar_con_carga(lambda: app.solicitudes.guardar(
+            id_establecimiento, datos, resumen, local=local, cuenta_esperada=cuenta,
+        ),
+                           terminar, fallar, "Guardando solicitud…")
 
     def enviar_reserva(self):
         if self.procesando:

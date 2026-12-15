@@ -1,13 +1,34 @@
 """Consulta de catálogo público con respaldo local de sólo lectura."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 
 from requests.exceptions import ConnectionError, HTTPError, RequestException, SSLError, Timeout
 
 from services.catalogo_local import CatalogoLocal, POR_PAGINA, establecimiento_publico, fecha_guardada
 from services.categoria_service import obtener_categorias
-from services.establecimiento_service import cargar_detalle_establecimiento, obtener_establecimientos
+from services.establecimiento_service import cargar_detalle_establecimiento, obtener_establecimientos, obtener_recursos_establecimiento
+from services.persistencia_local import ArchivoJSON
+from services.reserva_service import obtener_disponibilidad
+from services.portadas_locales import PortadasLocales
+
+
+CAMPOS_RESERVA_PUBLICA = {
+    "id_establecimiento", "id_servicio", "id_recurso", "nombre", "tipo", "capacidad",
+    "fecha", "fecha_inicio", "fecha_termino", "zona_horaria", "modo_asignacion",
+    "cantidad_personas", "cantidad_recursos_disponibles", "duracion_minutos", "intervalo_minutos",
+    "precio", "moneda", "horarios", "recursos",
+}
+
+
+def proyectar_disponibilidad(datos):
+    if isinstance(datos, list):
+        return [proyectar_disponibilidad(item) for item in datos[:240]]
+    if isinstance(datos, dict):
+        return {k: proyectar_disponibilidad(v) for k, v in datos.items() if k in CAMPOS_RESERVA_PUBLICA}
+    return datos[:190] if isinstance(datos, str) else datos
 
 
 class CatalogoNoDisponible(Exception):
@@ -44,6 +65,8 @@ def puede_usar_copia(error):
 class CatalogoService:
     def __init__(self, directorio):
         self.local = CatalogoLocal(directorio)
+        self.consultas = ArchivoJSON(directorio, "disponibilidad_publica.json")
+        self.portadas = PortadasLocales(Path(directorio) / "portadas")
 
     def hay_guardado(self):
         datos = self.local.leer()
@@ -103,13 +126,14 @@ class CatalogoService:
         ):
             raise CatalogoNoDisponible("El servidor devolvió un detalle inválido.")
 
-        self.local.guardar_detalle(establecimiento, servicios)
+        self.local.guardar_detalle(establecimiento, servicios, reglas, imagenes)
+        self.portadas.guardar(id_establecimiento, imagenes)
         return FichaCatalogo(establecimiento, servicios, imagenes, reglas)
 
-    def _lista_guardada(self, nombre, categoria, offset):
+    def _lista_guardada(self, nombre, categoria, offset, *, visitados=False):
         datos = self.local.leer()
         fichas = {}
-        for registro in datos["paginas"].values():
+        for registro in (() if visitados else datos["paginas"].values()):
             fecha = fecha_guardada(registro["fecha"])
             for establecimiento in registro["establecimientos"]:
                 clave = establecimiento["id_establecimiento"]
@@ -119,6 +143,8 @@ class CatalogoService:
             establecimiento = registro["establecimiento"]
             clave = establecimiento["id_establecimiento"]
             fecha = fecha_guardada(registro["fecha"])
+            if visitados and datetime.now(timezone.utc) - fecha > timedelta(days=30):
+                continue
             if clave not in fichas or fichas[clave][1] < fecha:
                 fichas[clave] = establecimiento, fecha
         if not fichas:
@@ -147,12 +173,46 @@ class CatalogoService:
         datos = self.local.leer()
         ficha = datos["detalles"].get(str(id_establecimiento))
         if ficha is not None:
-            return FichaCatalogo(
-                ficha["establecimiento"], ficha["servicios"], [], {}, fecha_guardada(ficha["fecha"]),
-            )
+            fecha = fecha_guardada(ficha["fecha"])
+            if datetime.now(timezone.utc) - fecha <= timedelta(days=30):
+                return FichaCatalogo(ficha["establecimiento"], ficha["servicios"],
+                                    ficha["imagenes"], ficha["reglas"], fecha)
         paginas = sorted(datos["paginas"].values(), key=lambda pagina: pagina["fecha"], reverse=True)
         for pagina in paginas:
             for establecimiento in pagina["establecimientos"]:
                 if establecimiento["id_establecimiento"] == id_establecimiento:
                     return FichaCatalogo(establecimiento, None, [], {}, fecha_guardada(pagina["fecha"]))
         raise CatalogoNoDisponible("El detalle no está guardado. Conéctate para consultarlo.")
+
+    def _consulta_reserva(self, operacion, argumentos, funcion, *, offline):
+        clave = json.dumps([operacion, *argumentos])
+        ahora = datetime.now(timezone.utc)
+        if offline:
+            registros = self.consultas.leer({})
+            copia = registros.get(clave) if isinstance(registros, dict) else None
+            if isinstance(copia, dict):
+                fecha = fecha_guardada(copia.get("fecha"))
+                if fecha and timedelta() <= ahora - fecha <= timedelta(days=7):
+                    datos = proyectar_disponibilidad(copia.get("datos"))
+                    if isinstance(datos, dict):
+                        datos["consultado_en"] = copia["fecha"]
+                    return [], datos
+            return ["No hay información guardada para esta selección."], None
+        errores, datos = funcion(*argumentos)
+        if not errores and str(argumentos[0]) in self.local.leer()["detalles"]:
+            copia = proyectar_disponibilidad(datos)
+            def guardar(registros):
+                registros = registros if isinstance(registros, dict) else {}
+                registros.pop(clave, None)
+                registros[clave] = {"fecha": ahora.isoformat(timespec="seconds"), "datos": copia}
+                return dict(list(registros.items())[-120:])
+            self.consultas.actualizar({}, guardar)
+        return errores, datos
+
+    def recursos(self, establecimiento, servicio, cantidad, *, offline=False):
+        return self._consulta_reserva("recursos", (establecimiento, servicio, cantidad),
+                                      obtener_recursos_establecimiento, offline=offline)
+
+    def disponibilidad(self, establecimiento, servicio, fecha, cantidad, recurso, *, offline=False):
+        return self._consulta_reserva("horarios", (establecimiento, servicio, fecha, cantidad, recurso),
+                                      obtener_disponibilidad, offline=offline)

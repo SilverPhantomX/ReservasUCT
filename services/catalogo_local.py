@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
 
 from services.persistencia_local import ArchivoJSON
 
@@ -66,7 +67,32 @@ def servicio_publico(datos):
         return None
     if not valor.is_finite() or not 0 <= valor <= 10 ** 12:
         return None
-    return {"nombre": nombre, "duracion_minutos": duracion, "precio": str(valor), "moneda": moneda.upper()}
+    seguro = {"nombre": nombre, "duracion_minutos": duracion, "precio": str(valor), "moneda": moneda.upper()}
+    if identificador(datos.get("id_servicio")):
+        seguro["id_servicio"] = datos["id_servicio"]
+    return seguro
+
+
+REGLAS = {
+    "confirmacion_automatica", "anticipacion_minima_minutos", "anticipacion_maxima_dias",
+    "intervalo_reserva_minutos", "requiere_motivo", "permite_acompanantes", "modo_asignacion",
+}
+
+
+def portada_publica(imagenes):
+    for imagen in imagenes:
+        url = imagen.get("imagen_url", "")
+        if imagen.get("es_portada") is not True or not isinstance(url, str):
+            continue
+        try:
+            partes = urlsplit(url)
+            if partes.scheme in {"http", "https"} and partes.hostname and not (
+                partes.username or partes.query or partes.fragment
+            ):
+                return [{"es_portada": True, "imagen_url": url}]
+        except ValueError:
+            continue
+    return []
 
 
 def fecha_guardada(valor):
@@ -116,9 +142,10 @@ class CatalogoLocal:
 
         self._actualizar(guardar)
 
-    def guardar_detalle(self, establecimiento, servicios):
+    def guardar_detalle(self, establecimiento, servicios, reglas=None, imagenes=None):
         fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        ficha = self._detalle({"fecha": fecha, "establecimiento": establecimiento, "servicios": servicios})
+        ficha = self._detalle({"fecha": fecha, "establecimiento": establecimiento, "servicios": servicios,
+                               "reglas": reglas or {}, "imagenes": imagenes or []})
         if ficha is None:
             return
 
@@ -174,13 +201,24 @@ class CatalogoLocal:
     def _detalle(datos):
         if not isinstance(datos, dict) or not fecha_guardada(datos.get("fecha")):
             return None
-        establecimiento = establecimiento_publico(datos.get("establecimiento"))
+        original = datos.get("establecimiento")
+        establecimiento = establecimiento_publico(original)
         servicios = datos.get("servicios")
         if establecimiento is None or not isinstance(servicios, list):
             return None
+        if original.get("zona_horaria"):
+            for campo in ("zona_horaria", "descripcion", "direccion"):
+                valor = texto(original.get(campo), 1200)
+                if valor:
+                    establecimiento[campo] = valor
+        reglas = datos.get("reglas", {})
+        imagenes = datos.get("imagenes", [])
         return {
             "fecha": datos["fecha"],
             "establecimiento": establecimiento,
+            "reglas": {k: v for k, v in reglas.items() if k in REGLAS and type(v) in (bool, int, str)}
+                if isinstance(reglas, dict) else {},
+            "imagenes": portada_publica([i for i in imagenes if isinstance(i, dict)]) if isinstance(imagenes, list) else [],
             "servicios": [
                 seguro for servicio in servicios[:MAX_SERVICIOS]
                 if (seguro := servicio_publico(servicio)) is not None
