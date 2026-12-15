@@ -89,7 +89,13 @@ class CatalogoService:
         self.local = CatalogoLocal(directorio)
         self.consultas = ArchivoJSON(directorio, "disponibilidad_publica.json")
         self.portadas = PortadasLocales(Path(directorio) / "portadas")
-        self.preparador = Preparador(directorio, proyectar_disponibilidad)
+        self.preparador = Preparador(directorio, proyectar_disponibilidad, self._ficha_para_reanudar)
+
+    def _ficha_para_reanudar(self, sitio):
+        try:
+            return self.consultar_detalle(sitio)
+        except CatalogoNoDisponible:
+            return None
 
     def hay_guardado(self):
         datos = self.local.leer()

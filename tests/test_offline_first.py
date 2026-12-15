@@ -166,6 +166,87 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(consultar.call_count, MAX_FALLOS_CONSECUTIVOS)
         self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
 
+    def test_reinicio_reanuda_descarga_guardada_sin_volver_a_visitar(self):
+        from datetime import datetime, time, timezone
+        from services.catalogo_service import CatalogoService
+
+        sede = {"id_establecimiento": 7, "nombre": "Sala", "zona_horaria": "UTC",
+                "activo": True, "publicado": True}
+        servicio = {"id_servicio": 9, "nombre": "Ensayo", "duracion_minutos": 60,
+                    "precio": "1000", "moneda": "CLP"}
+        recurso = {"id_recurso": 5, "nombre": "Sala 5", "tipo": "Sala", "capacidad": 4}
+        reglas = {"modo_asignacion": "manual", "anticipacion_maxima_dias": 30}
+        reloj = ahora().replace(hour=8, minute=0, second=0, microsecond=0)
+        catalogo = CatalogoService(self.raiz)
+
+        def responder(sitio, servicio_id, fecha, personas):
+            inicio = datetime.combine(datetime.fromisoformat(fecha).date(), time(15), timezone.utc)
+            horario = {"fecha_inicio": inicio.isoformat(), "fecha_termino": (inicio + timedelta(hours=1)).isoformat(),
+                       "recursos": [recurso], "cantidad_recursos_disponibles": 1}
+            return [], {"id_establecimiento": sitio, "id_servicio": servicio_id, "fecha": fecha,
+                        "cantidad_personas": personas, "modo_asignacion": "manual",
+                        "horarios": [horario] if inicio.weekday() != 6 and inicio <= reloj + timedelta(days=30) else []}
+
+        guardar = catalogo.preparador.guardar
+        def cerrar_tras_cinco(sitio, transformar):
+            resultado = guardar(sitio, transformar)
+            if resultado and len(catalogo.preparador.leer(sitio)["dias"]) == 5:
+                catalogo.preparador.detener()
+            return resultado
+
+        with (
+            patch("services.catalogo_service.cargar_detalle_establecimiento",
+                  return_value=(sede, [], [servicio], reglas)),
+            patch("services.preparacion_offline.PAUSA", 0),
+            patch("services.preparacion_offline.ahora", return_value=reloj),
+            patch("services.catalogo_service.datetime", wraps=datetime) as reloj_catalogo,
+            patch("services.preparacion_offline.obtener_recursos_establecimiento", return_value=([], [recurso])),
+            patch("services.preparacion_offline.obtener_disponibilidad", side_effect=responder) as consultas,
+        ):
+            reloj_catalogo.now.return_value = reloj
+            ficha = catalogo.consultar_detalle(7)
+            with patch.object(catalogo.preparador, "guardar", side_effect=cerrar_tras_cinco):
+                self.assertFalse(catalogo.preparador.preparar(ficha))
+            self.assertEqual(consultas.call_count, 5)
+            parcial = json.loads(catalogo.preparador.archivo(7).ruta.read_text(encoding="utf-8"))
+            self.assertTrue(parcial["pendiente"])
+            inicial = parcial["dias"]
+            self.assertEqual(len(inicial), 5)
+            nuevo = CatalogoService(self.raiz)
+            nuevo.preparador.reanudar()
+            hilo = nuevo.preparador.hilo
+            if hilo is not None:
+                hilo.join(5)
+                self.assertFalse(hilo.is_alive())
+            completada = json.loads(nuevo.preparador.archivo(7).ruta.read_text(encoding="utf-8"))
+            self.assertFalse(completada["pendiente"])
+            final = completada["dias"]
+            self.assertEqual(len(final), 31)
+            self.assertEqual({dia: final[dia] for dia in inicial}, inicial)
+            self.assertEqual(consultas.call_count, 31)
+            self.assertEqual(nuevo.preparador.estado(7), "Listo para usar offline")
+            desde, hasta = nuevo.preparador.plan(ficha)
+            agenda = nuevo.disponibilidad_guardada_por_dia(sede, 9, 3, 5, desde, hasta, reglas)
+            self.assertEqual(len(agenda), 31)
+            self.assertEqual(sum(bool(r["horarios"]) for r in agenda.values()),
+                             sum(bool(d["9"]["datos"]["horarios"]) for d in final.values()))
+            self.assertFalse(nuevo.consultas.ruta.exists())
+
+    def test_recupera_cache_anterior_parcial_y_omite_la_completa(self):
+        from services.catalogo_service import CatalogoService
+
+        catalogo = CatalogoService(self.raiz)
+        dia = ahora().date()
+        fila = {"9": {"fecha": ahora().isoformat(), "datos": {"horarios": []}}}
+        plan = {"desde": dia.isoformat(), "hasta": (dia + timedelta(days=1)).isoformat(),
+                "servicios": [9], "firma": {}, "modo": "automatica", "recursos": {}}
+        parcial = dict(plan, dias={dia.isoformat(): fila})
+        completo = dict(plan, dias={dia.isoformat(): fila, (dia + timedelta(days=1)).isoformat(): fila})
+        catalogo.preparador.archivo(7).actualizar({}, lambda _: parcial)
+        catalogo.preparador.archivo(8).actualizar({}, lambda _: completo)
+        catalogo.preparador.recuperar_descargas()
+        self.assertEqual(catalogo.preparador.pendientes, {7: None})
+
     def test_preparacion_automatica_no_infiere_capacidad(self):
         from services.preparacion_offline import seleccionar_disponibilidad
         horarios = {"modo_asignacion": "automatica", "cantidad_personas": 1, "horarios": []}

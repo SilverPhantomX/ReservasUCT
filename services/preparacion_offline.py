@@ -52,9 +52,10 @@ def seleccionar_disponibilidad(datos, cantidad, recurso):
 
 
 class Preparador:
-    def __init__(self, directorio, proyectar):
+    def __init__(self, directorio, proyectar, recuperar_ficha):
         self.raiz = Path(directorio) / "establecimientos_guardados"
         self.proyectar = proyectar
+        self.recuperar_ficha = recuperar_ficha
         self.lock = Lock()
         self.escritura = Lock()
         self.parar = Event()
@@ -62,6 +63,7 @@ class Preparador:
         self.demoras = {}
         self.actual = None
         self.hilo = None
+        self.pendientes_recuperados = False
 
     def archivo(self, sitio):
         if type(sitio) is not int or sitio <= 0:
@@ -92,28 +94,50 @@ class Preparador:
 
     def reanudar(self):
         with self.lock:
-            if self.parar.is_set() or not self.pendientes or (self.hilo and self.hilo.is_alive()):
+            if self.parar.is_set() or (self.hilo and self.hilo.is_alive()):
+                return
+            if self.pendientes_recuperados and not self.pendientes:
                 return
             self.hilo = Thread(target=self._trabajar, name="catalogo-offline", daemon=True)
             self.hilo.start()
 
+    def recuperar_descargas(self):
+        sitios = []
+        for ruta in self.raiz.glob("establecimiento_*.json"):
+            codigo = ruta.stem.removeprefix("establecimiento_")
+            if not codigo.isascii() or not codigo.isdecimal() or int(codigo) <= 0:
+                continue
+            sitio = int(codigo)
+            plan = self.leer(sitio)
+            if plan.get("pendiente") is True or (
+                plan and "pendiente" not in plan and not plan.get("limitado") and self.estado(sitio) == "Descarga parcial"
+            ):
+                sitios.append(sitio)
+        with self.lock:
+            for sitio in sitios:
+                self.pendientes.setdefault(sitio, None)
+            self.pendientes_recuperados = True
+
     def _trabajar(self):
+        if not self.pendientes_recuperados:
+            self.recuperar_descargas()
         while not self.parar.is_set():
             with self.lock:
                 elegible = next((s for s in self.pendientes if self.demoras.get(s, ahora()) <= ahora()), None)
                 if elegible is None:
                     self.hilo = None
                     return
-                ficha = self.pendientes.pop(elegible)
+                pendiente = self.pendientes.pop(elegible)
                 self.actual = elegible
             try:
-                completo = self.preparar(ficha)
+                ficha = pendiente if pendiente is not None else self.recuperar_ficha(elegible)
+                completo = ficha is not None and ficha.actualizado_en is None and self.preparar(ficha)
             except (ValueError, OSError, TypeError, KeyError, AttributeError):
                 completo = False
             with self.lock:
                 self.actual = None
                 if not completo:
-                    self.pendientes[elegible] = ficha
+                    self.pendientes[elegible] = pendiente
                     self.demoras[elegible] = ahora() + BACKOFF
 
     def guardar(self, sitio, transformar):
@@ -159,7 +183,7 @@ class Preparador:
         })
         plan = {"desde": desde, "hasta": hasta, "servicios": servicios, "firma": firma,
                 "modo": modo, "recursos": recursos, "dias": dias, "ficha": publica,
-                "limitado": len(ficha.servicios) > len(servicios)}
+                "limitado": len(ficha.servicios) > len(servicios), "pendiente": True}
         if not self.guardar(sitio, lambda _: plan):
             return False
 
@@ -201,7 +225,10 @@ class Preparador:
                                           lambda: obtener_disponibilidad(sitio, servicio, dia, 1),
                                           disponibilidad_valida):
                     return False
-        return completo
+        if not completo:
+            return False
+        plan["pendiente"] = False
+        return self.guardar(sitio, lambda _: plan)
 
     def estado(self, sitio):
         with self.lock:
