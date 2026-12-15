@@ -5,6 +5,7 @@ from threading import Event, Lock, Thread
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from services.catalogo_local import CatalogoLocal, REGLAS, fecha_guardada
+from services.logging_seguro import logger
 from services.persistencia_local import ArchivoJSON
 from services.reserva_service import obtener_disponibilidad
 from services.establecimiento_service import obtener_recursos_establecimiento
@@ -17,6 +18,7 @@ MAX_SERVICIOS = 30
 PAUSA = 1.0
 BACKOFF = timedelta(minutes=5)
 MAX_FALLOS_CONSECUTIVOS = 3
+ZONA_NO_DISPONIBLE = "No se pudo cargar la zona horaria para preparar el modo offline"
 
 
 def ahora():
@@ -61,6 +63,7 @@ class Preparador:
         self.parar = Event()
         self.pendientes = {}
         self.demoras = {}
+        self.zonas_no_disponibles = set()
         self.actual = None
         self.hilo = None
         self.pendientes_recuperados = False
@@ -146,7 +149,7 @@ class Preparador:
 
     @staticmethod
     def plan(ficha):
-        zona = ZoneInfo(ficha.establecimiento["zona_horaria"])
+        zona = ZoneInfo(ficha.establecimiento.get("zona_horaria"))
         hoy = ahora().astimezone(zona).date()
         maximo = ficha.reglas.get("anticipacion_maxima_dias", HORIZONTE)
         limite = min(HORIZONTE, max(0, maximo)) if type(maximo) is int else HORIZONTE
@@ -156,8 +159,15 @@ class Preparador:
         sitio = ficha.establecimiento["id_establecimiento"]
         try:
             hoy, fin = self.plan(ficha)
-        except (KeyError, ZoneInfoNotFoundError):
-            return True
+        except (ZoneInfoNotFoundError, TypeError, ValueError):
+            with self.lock:
+                registrar = sitio not in self.zonas_no_disponibles
+                self.zonas_no_disponibles.add(sitio)
+            if registrar:
+                logger.warning("No se pudo cargar la zona IANA para preparar la disponibilidad local")
+            return False
+        with self.lock:
+            self.zonas_no_disponibles.discard(sitio)
         anterior = self.leer(sitio)
         if not anterior and self.raiz.exists() and sum(1 for _ in self.raiz.glob("establecimiento_*.json")) >= MAX_SITIOS:
             return True
@@ -232,6 +242,8 @@ class Preparador:
 
     def estado(self, sitio):
         with self.lock:
+            if sitio in self.zonas_no_disponibles:
+                return ZONA_NO_DISPONIBLE
             preparando = self.actual == sitio
         incompleto = "Preparando para usar sin conexión…" if preparando else "Descarga parcial"
         plan = self.leer(sitio)

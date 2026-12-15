@@ -166,6 +166,32 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(consultar.call_count, MAX_FALLOS_CONSECUTIVOS)
         self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
 
+    def test_preparacion_no_indica_exito_si_faltan_datos_de_zona_horaria(self):
+        from zoneinfo import ZoneInfoNotFoundError
+        from services.catalogo_service import CatalogoService, FichaCatalogo
+        from services.preparacion_offline import ZONA_NO_DISPONIBLE
+
+        catalogo = CatalogoService(self.raiz)
+        ficha = FichaCatalogo({"id_establecimiento": 7, "zona_horaria": "America/Santiago"},
+                             [{"id_servicio": 9}], [],
+                             {"modo_asignacion": "automatica", "anticipacion_maxima_dias": 0})
+        with (
+            patch("services.preparacion_offline.ZoneInfo", side_effect=ZoneInfoNotFoundError),
+            patch("services.preparacion_offline.obtener_disponibilidad") as consultar,
+        ):
+            self.assertFalse(catalogo.preparador.preparar(ficha))
+            self.assertEqual(catalogo.preparador.estado(7), ZONA_NO_DISPONIBLE)
+            self.assertFalse(catalogo.preparador.archivo(7).ruta.exists())
+            consultar.assert_not_called()
+        datos = {"modo_asignacion": "automatica", "cantidad_personas": 1, "horarios": []}
+        with (
+            patch("services.preparacion_offline.PAUSA", 0),
+            patch("services.preparacion_offline.obtener_disponibilidad", return_value=([], datos)) as consultar,
+        ):
+            self.assertTrue(catalogo.preparador.preparar(ficha))
+            self.assertEqual(catalogo.preparador.estado(7), "Listo para usar offline")
+            consultar.assert_called_once()
+
     def test_reinicio_reanuda_descarga_guardada_sin_volver_a_visitar(self):
         from datetime import datetime, time, timezone
         from services.catalogo_service import CatalogoService
@@ -176,7 +202,7 @@ class OfflineTest(unittest.TestCase):
                     "precio": "1000", "moneda": "CLP"}
         recurso = {"id_recurso": 5, "nombre": "Sala 5", "tipo": "Sala", "capacidad": 4}
         reglas = {"modo_asignacion": "manual", "anticipacion_maxima_dias": 30}
-        reloj = ahora().replace(hour=8, minute=0, second=0, microsecond=0)
+        reloj = ahora().replace(day=15, hour=8, minute=0, second=0, microsecond=0)
         catalogo = CatalogoService(self.raiz)
 
         def responder(sitio, servicio_id, fecha, personas):
@@ -228,6 +254,10 @@ class OfflineTest(unittest.TestCase):
             desde, hasta = nuevo.preparador.plan(ficha)
             agenda = nuevo.disponibilidad_guardada_por_dia(sede, 9, 3, 5, desde, hasta, reglas)
             self.assertEqual(len(agenda), 31)
+            self.assertNotEqual(desde.month, hasta.month)
+            self.assertEqual([dia.isoformat() for dia in agenda], sorted(final))
+            self.assertTrue(any(dia.month == desde.month and datos["horarios"] for dia, datos in agenda.items()))
+            self.assertTrue(any(dia.month == hasta.month and datos["horarios"] for dia, datos in agenda.items()))
             self.assertEqual(sum(bool(r["horarios"]) for r in agenda.values()),
                              sum(bool(d["9"]["datos"]["horarios"]) for d in final.values()))
             self.assertFalse(nuevo.consultas.ruta.exists())
