@@ -8,7 +8,7 @@ from kivymd.uix.label import MDLabel
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.scrollview import MDScrollView
 
-from services.catalogo_local import aviso_catalogo_guardado
+from services.fechas import mostrar_fecha_hora
 from services.catalogo_service import CatalogoNoDisponible
 from services.reserva_service import formatear_precio
 from views.componentes import (
@@ -170,6 +170,8 @@ class DetalleEstablecimientoScreen(MDScreen):
         self._mostrar_estado_cargando()
 
     def on_enter(self, *args):
+        from kivy.clock import Clock
+        self.sondeo_preparacion = Clock.schedule_interval(self.actualizar_preparacion, 4)
         if self.id_establecimiento is None:
             self.contenido.clear_widgets()
             self.contenido.add_widget(
@@ -196,7 +198,7 @@ class DetalleEstablecimientoScreen(MDScreen):
         )
 
     def cargar_datos(self, forzar=False):
-        if self.id_establecimiento is None or self.cargando:
+        if self.id_establecimiento is None or (self.cargando and not forzar):
             return
         if not forzar and self._cargado_id == self.id_establecimiento:
             return
@@ -240,6 +242,25 @@ class DetalleEstablecimientoScreen(MDScreen):
         self.servicios_guardados = resultado.servicios is not None
         self._cargado_id = id_objetivo
         self._renderizar()
+        if resultado.actualizado_en is None:
+            MDApp.get_running_app().catalogo.preparador.programar(resultado)
+            self.actualizar_preparacion()
+
+    def on_leave(self, *_):
+        evento = getattr(self, "sondeo_preparacion", None)
+        if evento:
+            evento.cancel()
+
+    def actualizar_preparacion(self, *_):
+        if self.actualizado_en is not None or not self.id_establecimiento or not self.establecimiento:
+            return
+        sitio = self.id_establecimiento
+        app = MDApp.get_running_app()
+        def presentar(texto):
+            if self.id_establecimiento == sitio and self.manager.current == self.name and self.actualizado_en is None:
+                self.lbl_barra_subtitulo.text = texto
+        from services.tareas import ejecutar_tarea
+        ejecutar_tarea(lambda: app.catalogo.preparador.estado(sitio), presentar, lambda _: None)
 
     def _al_error(self, version, mensaje):
         if version != self._version:
@@ -268,7 +289,7 @@ class DetalleEstablecimientoScreen(MDScreen):
         if guardado:
             self.contenido.add_widget(tarjeta(
                 MDLabel(
-                    text=f"{aviso_catalogo_guardado(self.actualizado_en)} La disponibilidad no está garantizada.",
+                    text=f"Actualizado el {mostrar_fecha_hora(self.actualizado_en.isoformat(), dispositivo=True)}",
                     adaptive_height=True, theme_text_color="Custom", text_color=GRIS_TEXTO,
                 ),
                 color=AZUL_SUAVE,

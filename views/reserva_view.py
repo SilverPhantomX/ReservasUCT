@@ -1,4 +1,5 @@
 from kivy.metrics import dp
+from views.solicitudes import dibujar_solicitudes
 from kivy.uix.behaviors import ButtonBehavior
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -80,7 +81,6 @@ class ReservaScreen(MDScreen):
 
         raiz = MDBoxLayout(orientation="vertical")
         raiz.add_widget(banner("Mis reservas", "Próximas e historial", accion=self.cargar))
-        raiz.add_widget(boton_contorno("Pendientes de sincronización", AZUL, self.abrir_solicitudes))
 
         # Zona fija: pestañas (próximas / historial) y filtro por estado
         filtros = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(4),
@@ -96,7 +96,12 @@ class ReservaScreen(MDScreen):
         self.lista = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(12))
         ajustar_ancho(self.lista)
         scroll = MDScrollView()
-        scroll.add_widget(self.lista)
+        cuerpo = MDBoxLayout(orientation="vertical", adaptive_height=True)
+        self.solicitudes_visibles = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(8))
+        ajustar_ancho(self.solicitudes_visibles)
+        cuerpo.add_widget(self.solicitudes_visibles)
+        cuerpo.add_widget(self.lista)
+        scroll.add_widget(cuerpo)
         raiz.add_widget(scroll)
         self.add_widget(raiz)
 
@@ -116,16 +121,22 @@ class ReservaScreen(MDScreen):
         app = MDApp.get_running_app()
         if args:
             app.revisar_conexion(forzar=True)
-        if getattr(app.sesion, "acceso_local", lambda: False)():
-            self.abrir_solicitudes()
-            return
+        self.cargar_solicitudes()
         if self.cargando:
             return
 
         self._cargar_en_linea()
 
-    def abrir_solicitudes(self, *_):
-        self.manager.current = "offline"
+    def cargar_solicitudes(self):
+        app = MDApp.get_running_app()
+        cuenta = getattr(app.sesion, "identidad", None)
+        self.solicitudes_visibles.clear_widgets()
+        if not cuenta or not hasattr(app, "solicitudes"):
+            return
+        def mostrar(datos, error=False):
+            if self.manager.current == self.name and getattr(app.sesion, "identidad", None) == cuenta:
+                dibujar_solicitudes(self, app, datos, error)
+        ejecutar_tarea(app.solicitudes.listar, mostrar, lambda _: mostrar([], True))
 
     def _cargar_en_linea(self):
         self.cargando = True
@@ -179,6 +190,7 @@ class ReservaScreen(MDScreen):
         self.pestanas.establecer([("Próximas", PROXIMAS), ("Historial", HISTORIAL)], PROXIMAS)
         self.filtro_estado.establecer([("Todas", None)])
         self.lista.clear_widgets()
+        self.solicitudes_visibles.clear_widgets()
 
     def marcar_cancelada(self, id_reserva):
         """Refleja de inmediato una cancelación hecha desde el detalle (luego se recarga del backend)."""
@@ -236,6 +248,8 @@ class ReservaScreen(MDScreen):
 
     def _pintar_lista(self):
         self.lista.clear_widgets()
+        if getattr(MDApp.get_running_app().sesion, "acceso_local", lambda: False)():
+            self._mensaje("Reservas guardadas · Los estados pueden haber cambiado")
         base = self._base()
         visibles = filtrar_por_estado(base, self.filtro_estado.valor)
         if not visibles:

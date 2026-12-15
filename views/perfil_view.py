@@ -126,10 +126,10 @@ class PerfilView(MDScreen):
         self.lbl_registro.text = mostrar_fecha_hora(
             usuario.get("fecha_registro"), formato="%d/%m/%Y", dispositivo=True,
         )
-        self.lbl_total.text = f"Total: {resumen['total']} · Próximas: {resumen['proximas']}"
+        self.lbl_total.text = f"Total: {resumen.get('total', '—')} · Próximas: {resumen.get('proximas', '—')}"
         for clave, numero in self.lbl_estados.items():
-            numero.text = str(resumen.get(clave, 0))
-        self.lbl_otros.text = "  ·  ".join(f"{texto}: {resumen.get(clave, 0)}" for clave, texto in OTROS_ESTADOS)
+            numero.text = str(resumen.get(clave, '—'))
+        self.lbl_otros.text = "  ·  ".join(f"{texto}: {resumen.get(clave, '—')}" for clave, texto in OTROS_ESTADOS)
 
     def error_carga(self, mensaje):
         self.cargando = False

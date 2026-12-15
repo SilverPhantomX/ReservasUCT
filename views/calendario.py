@@ -15,6 +15,8 @@ from services.reserva_service import (
     formatear_fecha_legible,
     formatear_hora_iso,
 )
+from services.mis_reservas_service import listar_mis_reservas, separar_reservas
+from services.tareas import ejecutar_tarea
 from views.componentes import (
     ajustar_ancho,
     boton_contorno,
@@ -184,6 +186,53 @@ class Calendario(MDScreen):
     def on_enter(self, *args):
         self._renderizar_vista()
 
+    def abrir_personal(self):
+        self.establecimiento = self.servicio = None
+        self._version += 1
+        self.cargando = False
+
+    def cambiar_conexion(self, offline):
+        formulario = self.manager.get_screen("formulario")
+        self.offline = offline or bool(getattr(formulario, "solicitud_editada", None))
+        if self._tiene_contexto():
+            formulario.cambiar_conexion(self.offline)
+        self._version += 1
+        self.cargando = False
+        self.disponibilidad_actual = None
+        self.lista_horarios.clear_widgets()
+        self._renderizar_vista()
+        if self._tiene_contexto() and self.fecha_seleccionada:
+            if self._fecha_minima() <= self.fecha_seleccionada <= self._fecha_maxima():
+                self.consultar_horarios_fecha(self.fecha_seleccionada)
+            else:
+                self.fecha_seleccionada = None
+                self._renderizar_vista()
+
+    def mostrar_personal(self, app):
+        from views.reserva_view import tarjeta_reserva
+        sesion = app.sesion
+        self._version += 1
+        version, identidad = self._version, getattr(sesion, "identidad", None)
+        self.lbl_contexto.text = "Próximas reservas"
+        self.caja_sin_contexto.add_widget(MDLabel(text="Consultando tus reservas…", adaptive_height=True))
+
+        def mostrar(resultado):
+            if (version != self._version or self.manager.current != self.name
+                    or app.sesion is not sesion or getattr(sesion, "identidad", None) != identidad):
+                return
+            errores, reservas, _ = resultado
+            proximas, _ = separar_reservas(reservas)
+            self.caja_sin_contexto.clear_widgets()
+            vista = self.manager.get_screen("reservas")
+            for reserva in proximas:
+                self.caja_sin_contexto.add_widget(tarjeta_reserva(reserva, vista.abrir_detalle))
+            if not proximas:
+                mensaje = errores[0] if errores else "No tienes próximas reservas."
+                self.caja_sin_contexto.add_widget(estado_vacio("calendar-search", mensaje, ""))
+
+        ejecutar_tarea(lambda: listar_mis_reservas(sesion), mostrar,
+                       lambda mensaje: mostrar(([mensaje], [], False)))
+
     def _tiene_contexto(self):
         return self.establecimiento is not None and self.servicio is not None
 
@@ -193,6 +242,8 @@ class Calendario(MDScreen):
 
     def _fecha_maxima(self):
         dias = (self.reglas or {}).get("anticipacion_maxima_dias", 30)
+        if getattr(self, "offline", False):
+            dias = min(dias, 30) if type(dias) is int else 30
         return self._fecha_minima() + timedelta(days=dias)
 
     def _renderizar_vista(self):
@@ -202,6 +253,11 @@ class Calendario(MDScreen):
             self.btn_volver.disabled = True
             self.lbl_contexto.text = "Elige un establecimiento en Inicio"
             self.caja_sin_contexto.clear_widgets()
+            app = MDApp.get_running_app()
+            if self.manager and (app.sesion.esta_activa() or app.sin_conexion()):
+                self.contenido.add_widget(self.caja_sin_contexto)
+                self.mostrar_personal(app)
+                return
             self.caja_sin_contexto.add_widget(
                 estado_vacio(
                     "calendar-search",

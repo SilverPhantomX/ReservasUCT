@@ -8,7 +8,6 @@ from kivymd.uix.scrollview import MDScrollView
 from views.componentes import BarraFiltros, banner, boton_contorno, boton_enlace, campo_texto
 from views.estilos import AZUL, FONDO, GRIS_TEXTO
 from views.tarjeta_establecimiento import tarjeta_establecimiento
-from services.catalogo_local import aviso_catalogo_guardado
 from services.catalogo_service import CatalogoNoDisponible
 from services.tareas import ejecutar_tarea
 
@@ -46,7 +45,6 @@ class InicioScreen(MDScreen):
         cabecera.add_widget(self.filtros)
         self.cabecera = cabecera
         self.acceder = boton_enlace('Iniciar sesión', lambda *_: setattr(self.manager, 'current', 'login'))
-        self.datos_offline = boton_enlace('Datos guardados y solicitudes', lambda *_: setattr(self.manager, 'current', 'offline'))
         base.add_widget(self.cabecera)
 
         scroll = MDScrollView()
@@ -76,17 +74,14 @@ class InicioScreen(MDScreen):
         usuario = sesion.usuario or {}
         activa = sesion.esta_activa()
         offline = getattr(sesion, "acceso_local", lambda: False)()
-        self.saludo.text = 'Hola, ' + usuario.get('nombre', '') if activa else 'Catálogo guardado'
+        perfil = sesion.perfil_local if offline else usuario
+        self.saludo.text = 'Hola, ' + (perfil or {}).get('nombre', '') if activa or offline else 'Catálogo guardado'
         if activa and self.acceder.parent is not None:
             self.cabecera.remove_widget(self.acceder)
         elif not activa and not offline and self.acceder.parent is None:
             self.cabecera.add_widget(self.acceder)
         if offline and self.acceder.parent is not None:
             self.cabecera.remove_widget(self.acceder)
-        if offline and self.datos_offline.parent is None:
-            self.cabecera.add_widget(self.datos_offline)
-        elif not offline and self.datos_offline.parent is not None:
-            self.cabecera.remove_widget(self.datos_offline)
         cambio_sesion = self._sesion_activa != activa
         self._sesion_activa = activa
         if not self.lista.children or cambio_sesion:
@@ -213,7 +208,9 @@ class InicioScreen(MDScreen):
             if guardado:
                 fecha = resultado.actualizado_en
                 self._fecha_mas_antigua = min(self._fecha_mas_antigua or fecha, fecha)
-                texto = f'{aviso_catalogo_guardado(self._fecha_mas_antigua)} {texto}'
+                MDApp.get_running_app().indicar_copia_publica(True)
+            else:
+                MDApp.get_running_app().indicar_copia_publica(False)
             self.estado.text = texto
             self._mostrar(self.reintentar, guardado and MDApp.get_running_app().sesion.esta_activa())
         self._fin()

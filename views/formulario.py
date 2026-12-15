@@ -295,6 +295,16 @@ class FormularioScreen(MDScreen):
         self._renderizar_contenedor()
         self.actualizar_configuracion(registrar=False)
 
+    def cambiar_conexion(self, offline):
+        offline = offline or bool(self.solicitud_editada)
+        if self.offline == offline or not self._tiene_contexto():
+            return
+        self.offline = offline
+        self._limpiar_fecha_y_horario()
+        self._actualizar_campos_reglas()
+        self._cargar_recursos_si_corresponde()
+        self.actualizar_configuracion(registrar=False)
+
     def actualizar_configuracion(self, _dt=0, *, registrar=True):
         if self.manager.current != self.name or not self._tiene_contexto():
             return
@@ -377,12 +387,16 @@ class FormularioScreen(MDScreen):
         else:
             self.btn_menos.disabled = self.cantidad_personas <= 1
             max_cap = self._capacidad_maxima_actual()
+            if self.offline and self.reglas.get("modo_asignacion") == "automatica":
+                max_cap = max(self.cantidad_personas, 1)
             self.btn_mas.disabled = max_cap is not None and self.cantidad_personas >= max_cap
             self.lbl_nota_personas.text = (
                 f"Capacidad máxima disponible: {max_cap} persona(s)."
                 if max_cap is not None
                 else "Ajusta la cantidad de personas según necesites."
             )
+            if self.offline and self.reglas.get("modo_asignacion") == "automatica":
+                self.lbl_nota_personas.text = "La preparación automática guarda horarios para una persona."
         self.lbl_personas.text = f"{self.cantidad_personas} persona{'s' if self.cantidad_personas != 1 else ''}"
 
         # Modo de asignación de recurso
@@ -672,6 +686,7 @@ class FormularioScreen(MDScreen):
         )
 
     def guardar_solicitud(self):
+        from services.catalogo_local import CatalogoLocal
         from services.solicitudes_offline import ahora, inicio_utc, timedelta
         app = MDApp.get_running_app()
         if self.procesando or not self.offline or self._validar_formulario():
@@ -698,18 +713,22 @@ class FormularioScreen(MDScreen):
         resumen = {"establecimiento": self.establecimiento["nombre"], "servicio": self.servicio_actual["nombre"],
                    "recurso": self.recurso_actual["nombre"] if self.recurso_actual else "Asignación automática",
                    "zona": self.establecimiento.get("zona_horaria")}
+        ficha = CatalogoLocal.normalizar_detalle({
+            "fecha": ahora().isoformat(), "establecimiento": self.establecimiento,
+            "servicios": [self.servicio_actual], "reglas": self.reglas,
+        })
         id_establecimiento, local = self.establecimiento["id_establecimiento"], self.solicitud_editada
         cuenta = app.sesion.identidad
         self.procesando = True
         def terminar(_):
             self.procesando = False
             app.analitica.registrar("solicitud_offline_editada" if local else "solicitud_offline_creada")
-            self.manager.current = "offline"
+            self.manager.current = "reservas"
         def fallar(mensaje):
             self.procesando = False
             mostrar_dialogo("No se pudo guardar", mensaje)
         ejecutar_con_carga(lambda: app.solicitudes.guardar(
-            id_establecimiento, datos, resumen, local=local, cuenta_esperada=cuenta,
+            id_establecimiento, datos, resumen, local=local, cuenta_esperada=cuenta, ficha=ficha,
         ),
                            terminar, fallar, "Guardando solicitud…")
 

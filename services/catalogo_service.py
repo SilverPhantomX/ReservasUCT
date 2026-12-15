@@ -13,6 +13,7 @@ from services.establecimiento_service import cargar_detalle_establecimiento, obt
 from services.persistencia_local import ArchivoJSON
 from services.reserva_service import obtener_disponibilidad
 from services.portadas_locales import PortadasLocales
+from services.preparacion_offline import Preparador
 
 
 CAMPOS_RESERVA_PUBLICA = {
@@ -67,6 +68,7 @@ class CatalogoService:
         self.local = CatalogoLocal(directorio)
         self.consultas = ArchivoJSON(directorio, "disponibilidad_publica.json")
         self.portadas = PortadasLocales(Path(directorio) / "portadas")
+        self.preparador = Preparador(directorio, proyectar_disponibilidad)
 
     def hay_guardado(self):
         datos = self.local.leer()
@@ -181,6 +183,12 @@ class CatalogoService:
         for pagina in paginas:
             for establecimiento in pagina["establecimientos"]:
                 if establecimiento["id_establecimiento"] == id_establecimiento:
+                    preparada = CatalogoLocal.normalizar_detalle(self.preparador.leer(id_establecimiento).get("ficha"))
+                    if preparada:
+                        fecha = fecha_guardada(preparada["fecha"])
+                        if datetime.now(timezone.utc) - fecha <= timedelta(days=30):
+                            return FichaCatalogo(preparada["establecimiento"], preparada["servicios"],
+                                                preparada["imagenes"], preparada["reglas"], fecha)
                     return FichaCatalogo(establecimiento, None, [], {}, fecha_guardada(pagina["fecha"]))
         raise CatalogoNoDisponible("El detalle no está guardado. Conéctate para consultarlo.")
 
@@ -210,9 +218,17 @@ class CatalogoService:
         return errores, datos
 
     def recursos(self, establecimiento, servicio, cantidad, *, offline=False):
+        if offline:
+            recursos = self.preparador.datos(establecimiento, servicio, cantidad=cantidad)
+            if recursos is not None:
+                return [], recursos
         return self._consulta_reserva("recursos", (establecimiento, servicio, cantidad),
                                       obtener_recursos_establecimiento, offline=offline)
 
     def disponibilidad(self, establecimiento, servicio, fecha, cantidad, recurso, *, offline=False):
+        if offline:
+            preparada = self.preparador.datos(establecimiento, servicio, dia=fecha, cantidad=cantidad, recurso=recurso)
+            if preparada is not None:
+                return [], preparada
         return self._consulta_reserva("horarios", (establecimiento, servicio, fecha, cantidad, recurso),
                                       obtener_disponibilidad, offline=offline)

@@ -40,6 +40,8 @@ class BarraNavegacion(MDBoxLayout):
 
     def navegar(self, destino):
         if self.sesion_activa() and not self.disabled and self.sm.current != destino:
+            if destino == "calendario":
+                self.sm.get_screen(destino).abrir_personal()
             self.sm.current = destino
 
     def marcar(self, *args):

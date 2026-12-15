@@ -42,13 +42,13 @@ class Solicitudes:
             for fila in self.listar()
         )
 
-    def guardar(self, establecimiento, datos, resumen, *, local=None, cuenta_esperada=None):
+    def guardar(self, establecimiento, datos, resumen, *, local=None, cuenta_esperada=None, ficha=None):
         with self.sesion._lock:
             if cuenta_esperada is not None and self.sesion.identidad != cuenta_esperada:
                 raise ValueError("Cambió la cuenta de la solicitud.")
-            return self._guardar(establecimiento, datos, resumen, local)
+            return self._guardar(establecimiento, datos, resumen, local, ficha)
 
-    def _guardar(self, establecimiento, datos, resumen, local):
+    def _guardar(self, establecimiento, datos, resumen, local, ficha):
         cuenta = self.sesion.identidad
         if cuenta is None or not (self.sesion.esta_activa() or self.sesion.acceso_local()):
             raise ValueError("Necesitas una sesión local vigente.")
@@ -81,6 +81,8 @@ class Solicitudes:
                 "datos": datos, "resumen": resumen, "estado": "pendiente",
                 "creada": previo["creada"] if previo else hoy, "intentos": 0,
             }
+            if ficha or previo and previo.get("ficha"):
+                filas[clave]["ficha"] = ficha or previo["ficha"]
             return filas
         self._archivo().actualizar(cambiar)
         return clave

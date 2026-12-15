@@ -101,9 +101,53 @@ class OfflineTest(unittest.TestCase):
         errores = app.sesion.restaurar()
         with patch.object(app, "revisar_conexion"):
             app.resultado_restauracion(errores)
-        self.assertEqual(app.sm.current, "offline")
-        self.assertIn("Sin conexión", app.sm.current_screen.estado.text)
+        self.assertEqual(app.sm.current, "inicio")
+        self.assertEqual(app.sm.current_screen.saludo.text, "Hola, Nombre protegido")
+        self.assertGreater(app.aviso_offline.height, 0)
+        self.assertFalse(app.barra.disabled)
         self.assertFalse(app.sesion.esta_activa())
+
+    def test_preparacion_por_establecimiento_conserva_avance_y_reutiliza_recursos(self):
+        from datetime import date, datetime, timezone
+        from services.catalogo_service import CatalogoService, FichaCatalogo
+
+        catalogo = CatalogoService(self.raiz)
+        ficha = FichaCatalogo({"id_establecimiento": 7, "zona_horaria": "America/Santiago"},
+                             [{"id_servicio": 9, "duracion_minutos": 60}], [],
+                             {"modo_asignacion": "manual", "anticipacion_maxima_dias": 40})
+        recursos = [{"id_recurso": 3, "capacidad": 2}, {"id_recurso": 5, "capacidad": 6}]
+        disponible = {"cantidad_personas": 1, "modo_asignacion": "manual",
+                      "horarios": [{"recursos": recursos, "cantidad_recursos_disponibles": 2}]}
+        instante = datetime(2026, 12, 16, 1, tzinfo=timezone.utc)
+        with patch("services.preparacion_offline.ahora", return_value=instante), \
+             patch("services.preparacion_offline.PAUSA", 0), \
+             patch("services.preparacion_offline.obtener_recursos_establecimiento",
+                   return_value=([], recursos)) as consultar_recursos, \
+             patch("services.preparacion_offline.obtener_disponibilidad") as consultar:
+            self.assertEqual(catalogo.preparador.plan(ficha), (date(2026, 12, 15), date(2027, 1, 14)))
+            self.assertEqual(catalogo.preparador.estado(7), "Disponibilidad aún no descargada")
+            consultar.side_effect = [([], disponible), (["sin conexión"], None)]
+            self.assertFalse(catalogo.preparador.preparar(ficha))
+            self.assertEqual(catalogo.preparador.estado(7), "Descarga parcial")
+            errores, datos = catalogo.disponibilidad(7, 9, "2026-12-15", 4, 5, offline=True)
+            self.assertFalse(errores)
+            self.assertEqual(datos["horarios"][0]["recursos"], [recursos[1]])
+            self.assertTrue(catalogo.disponibilidad(7, 9, "2026-12-16", 1, 3, offline=True)[0])
+            consultar.reset_mock(side_effect=True)
+            consultar.return_value = [], dict(disponible, horarios=[])
+            self.assertTrue(catalogo.preparador.preparar(ficha))
+            self.assertEqual(consultar.call_count, 30)
+            consultar_recursos.assert_called_once_with(7, 9, 1)
+            self.assertEqual(catalogo.preparador.estado(7), "Disponible sin conexión")
+            self.assertEqual(catalogo.disponibilidad(7, 9, "2026-12-16", 1, 3, offline=True)[1]["horarios"], [])
+            self.assertEqual(catalogo.preparador.estado(42), "Disponibilidad aún no descargada")
+
+    def test_preparacion_automatica_no_infiere_capacidad(self):
+        from services.preparacion_offline import seleccionar_disponibilidad
+        horarios = {"modo_asignacion": "automatica", "cantidad_personas": 1, "horarios": []}
+        self.assertEqual(seleccionar_disponibilidad(horarios, 1, None), horarios)
+        self.assertIsNone(seleccionar_disponibilidad(horarios, 2, None))
+        self.assertIsNone(seleccionar_disponibilidad(horarios, 1, 3))
 
     def test_privado_corrupto_se_conserva_y_no_cruza_ambitos(self):
         archivo = ArchivoPrivado(self.raiz, "prueba.json", "cuenta41")

@@ -9,6 +9,8 @@ def obtener_perfil(sesion):
     try:
         perfil = sesion.get("/auth/perfil")
         resumen = sesion.get("/reservas/mis-reservas/resumen")
+        if getattr(sesion, "acceso_local", lambda: False)() and perfil is not None and perfil.status_code == 200:
+            return [], perfil.json(), resumen.json() if resumen is not None and resumen.status_code == 200 else {}
 
         if perfil is None or resumen is None:
             return ["Tu sesión expiró. Vuelve a iniciar sesión."], None, None

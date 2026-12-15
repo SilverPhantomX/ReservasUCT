@@ -200,7 +200,7 @@ class DetalleReservaScreen(MDScreen):
         self.contenido.add_widget(tarjeta(*filas, color=BLANCO))
 
         # Acciones
-        if puede_cancelar(reserva):
+        if puede_cancelar(reserva) and MDApp.get_running_app().sesion.esta_activa():
             self.contenido.add_widget(boton_contorno("CANCELAR RESERVA", GUINDA, self.preguntar_cancelar,
                                                      icono="close-circle-outline"))
         self.contenido.add_widget(boton_principal("VOLVER A MIS RESERVAS", self.volver, icono="ticket-outline"))
@@ -219,7 +219,7 @@ class DetalleReservaScreen(MDScreen):
         )
 
     def cancelar(self):
-        if self.cancelando or not self.reserva:
+        if self.cancelando or not self.reserva or not MDApp.get_running_app().sesion.esta_activa():
             return
         self.cancelando = True
         sesion = MDApp.get_running_app().sesion

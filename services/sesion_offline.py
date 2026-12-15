@@ -202,6 +202,20 @@ class SesionOffline(Sesion):
 
     def get(self, endpoint, **kwargs):
         with self._lock:
+            if self.acceso_local():
+                from requests import Response
+                salida = Response()
+                salida.status_code = 200
+                salida.encoding = "utf-8"
+                valor = self.perfil_local if endpoint == "/auth/perfil" else next(
+                    (c["datos"] for c in self.consultar_copias() if c["ruta"] == endpoint
+                     and c["params"] == (kwargs.get("params") or {})), None,
+                )
+                if valor is None:
+                    salida.status_code = 503
+                    valor = {"detail": "No hay información guardada para esta sección."}
+                salida._content = json.dumps(valor, ensure_ascii=False).encode()
+                return salida
             respuesta = super().get(endpoint, **kwargs)
             if respuesta is not None and self.identidad is not None:
                 if endpoint == "/auth/perfil" and respuesta.status_code == 200:

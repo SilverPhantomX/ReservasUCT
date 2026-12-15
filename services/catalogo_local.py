@@ -144,7 +144,7 @@ class CatalogoLocal:
 
     def guardar_detalle(self, establecimiento, servicios, reglas=None, imagenes=None):
         fecha = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        ficha = self._detalle({"fecha": fecha, "establecimiento": establecimiento, "servicios": servicios,
+        ficha = self.normalizar_detalle({"fecha": fecha, "establecimiento": establecimiento, "servicios": servicios,
                                "reglas": reglas or {}, "imagenes": imagenes or []})
         if ficha is None:
             return
@@ -198,7 +198,7 @@ class CatalogoLocal:
         }
 
     @staticmethod
-    def _detalle(datos):
+    def normalizar_detalle(datos):
         if not isinstance(datos, dict) or not fecha_guardada(datos.get("fecha")):
             return None
         original = datos.get("establecimiento")
@@ -238,7 +238,7 @@ class CatalogoLocal:
         detalles = datos.get("detalles")
         if isinstance(detalles, dict):
             for datos in list(detalles.values())[-MAX_DETALLES:]:
-                if (ficha := self._detalle(datos)) is not None:
+                if (ficha := self.normalizar_detalle(datos)) is not None:
                     clave = str(ficha["establecimiento"]["id_establecimiento"])
                     resultado["detalles"][clave] = ficha
         return resultado

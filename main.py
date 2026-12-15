@@ -6,7 +6,7 @@ os.environ["KIVY_NO_FILELOG"] = "1"
 from kivymd.app import MDApp
 from kivy.core.window import Window
 from kivymd.uix.screenmanager import MDScreenManager
-from kivymd.uix.label import MDLabel
+from kivymd.uix.label import MDLabel, MDIcon
 from kivymd.uix.screen import MDScreen
 from kivy.uix.screenmanager import NoTransition
 from kivy.clock import Clock
@@ -33,7 +33,6 @@ from views.reserva_view import ReservaScreen
 from views.detalle_reserva import DetalleReservaScreen
 from views.diagnostico import DiagnosticoScreen
 from views.perfil_view import PerfilView
-from views.panel_offline import PanelOffline
 from views.barra_navegacion import BarraNavegacion
 from kivymd.uix.boxlayout import MDBoxLayout
 from views.componentes import logo
@@ -86,17 +85,18 @@ class MiApp(MDApp):
         sm.add_widget(DetalleReservaScreen(name='detalle_reserva'))
         sm.add_widget(PerfilView(name='perfil'))
         sm.add_widget(DiagnosticoScreen(name='diagnostico'))
-        sm.add_widget(PanelOffline(name='offline'))
         sm.current = 'carga'
         self.sm = sm
-        self.barra = BarraNavegacion(sm, self.sesion.esta_activa)
+        self.barra = BarraNavegacion(sm, lambda: self.sesion.esta_activa() or self.sin_conexion())
         raiz = MDBoxLayout(orientation='vertical')
-        self.aviso_offline = MDLabel(
-            text="Sin conexión · Datos guardados", halign="center", size_hint_y=None, height=0, opacity=0,
-        )
+        self.copia_publica = False
+        self.aviso_offline = MDBoxLayout(size_hint_y=None, height=0, opacity=0, padding=(dp(12), 0), spacing=dp(6))
+        self.aviso_offline.add_widget(MDIcon(icon="wifi-off", pos_hint={"center_y": 0.5}))
+        self.aviso_offline.add_widget(MDLabel(text="Sin conexión · Datos guardados", pos_hint={"center_y": 0.5}))
         raiz.add_widget(self.aviso_offline)
         raiz.add_widget(sm)
         raiz.add_widget(self.barra)
+        sm.bind(current=lambda *_: self.actualizar_aviso())
         return raiz
 
     def on_start(self):
@@ -108,6 +108,7 @@ class MiApp(MDApp):
         self.sondeo_offline = Clock.schedule_interval(lambda _: self.revisar_conexion(), 30)
 
     def on_stop(self):
+        self.catalogo.preparador.detener()
         detener = getattr(self.sesion, "detener", None)
         if detener is not None:
             detener()
@@ -127,35 +128,55 @@ class MiApp(MDApp):
     def revisar_conexion(self, forzar=False):
         self.conexion.revisar(forzar)
 
+    def sin_conexion(self):
+        return getattr(self.sesion, "acceso_local", lambda: False)()
+
+    def indicar_copia_publica(self, valor):
+        self.copia_publica = valor
+        self.actualizar_aviso()
+
+    def actualizar_aviso(self):
+        visible = self.sin_conexion() or self.copia_publica and self.sm.current in {"inicio", "detalle_establecimiento"}
+        self.aviso_offline.height = dp(25) if visible else 0
+        self.aviso_offline.opacity = int(visible)
+        self.barra.marcar()
+
     def estado_conexion(self, estaba_offline, cambios, expirada, forzar):
         offline = getattr(self.sesion, "acceso_local", lambda: False)()
+        if not offline and self.sesion.esta_activa():
+            self.catalogo.preparador.reanudar()
         if offline and not estaba_offline:
             self.analitica.registrar("modo_offline_activado")
-        self.aviso_offline.height = dp(26) if offline else 0
-        self.aviso_offline.opacity = int(offline)
+        self.actualizar_aviso()
         if expirada:
             self.cambios_solicitudes = 0
             self.sm.get_screen("perfil").limpiar()
             self.sm.get_screen("reservas").limpiar()
             self.sm.get_screen("detalle_reserva").limpiar()
             self.sm.current = "login"
-        elif offline and not estaba_offline and self.sm.current not in {"inicio", "formulario", "calendario"}:
-            self.sm.current = "offline"
-        elif estaba_offline and not offline:
-            self.sm.get_screen("inicio").cargar()
-            if self.sm.current == "offline":
-                self.sm.current = "inicio"
+        elif offline != estaba_offline:
+            vista = self.sm.current_screen
+            if self.sm.current == "inicio":
+                vista.on_pre_enter()
+            elif self.sm.current == "perfil":
+                vista.actualizar()
+            elif self.sm.current == "detalle_reserva":
+                vista._renderizar()
+                vista.actualizar()
+            elif self.sm.current == "detalle_establecimiento":
+                vista.cargar_datos(forzar=True)
+            elif self.sm.current in {"formulario", "calendario"}:
+                vista.cambiar_conexion(offline)
         self.cambios_solicitudes += cambios
-        if cambios and self.sm.current == "reservas":
+        if (cambios or offline != estaba_offline) and self.sm.current == "reservas":
             self.sm.current_screen.cargar()
-        elif (cambios or forzar) and self.sm.current == "offline":
-            self.sm.current_screen.actualizar()
 
     def restaurar_sesion(self, dt):
         ejecutar_tarea(self.sesion.restaurar, self.resultado_restauracion, self.error_restauracion)
 
     def resultado_restauracion(self, errores):
         if getattr(self.sesion, "acceso_local", lambda: False)():
+            self.sm.current = 'inicio'
             self.estado_conexion(False, 0, False, False)
         else:
             self.sm.current = 'login' if errores else 'inicio'

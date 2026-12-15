@@ -1,0 +1,235 @@
+"""Preparación progresiva del catálogo visitado para los próximos 30 días."""
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from threading import Event, Lock, Thread
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from services.catalogo_local import CatalogoLocal, REGLAS, fecha_guardada
+from services.persistencia_local import ArchivoJSON
+from services.reserva_service import obtener_disponibilidad
+from services.establecimiento_service import obtener_recursos_establecimiento
+
+HORIZONTE = 30
+FRESCURA = timedelta(hours=12)
+VIGENCIA = timedelta(days=7)
+MAX_SITIOS = 30
+MAX_SERVICIOS = 30
+PAUSA = 1.0
+BACKOFF = timedelta(minutes=5)
+
+
+def ahora():
+    return datetime.now(timezone.utc)
+
+
+def vigente(registro, plazo=VIGENCIA):
+    fecha = fecha_guardada(registro.get("fecha")) if isinstance(registro, dict) else None
+    return bool(fecha and timedelta() <= ahora() - fecha < plazo)
+
+
+def seleccionar_disponibilidad(datos, cantidad, recurso):
+    if not isinstance(datos, dict) or not isinstance(datos.get("horarios"), list):
+        return None
+    modo = datos.get("modo_asignacion")
+    if modo not in {"manual", "automatica"} or type(cantidad) is not int or cantidad <= 0:
+        return None
+    if modo == "automatica":
+        return datos if recurso is None and cantidad == datos.get("cantidad_personas") else None
+    base = datos.get("cantidad_personas")
+    if type(base) is not int or cantidad < base:
+        return None
+    horarios = []
+    for hora in datos.get("horarios", []):
+        if not isinstance(hora, dict) or not isinstance(hora.get("recursos"), list):
+            return None
+        candidatos = [r for r in hora["recursos"] if isinstance(r, dict) and
+                      type(r.get("capacidad")) is int and r["capacidad"] >= cantidad
+                      and (recurso is None or r.get("id_recurso") == recurso)]
+        if candidatos:
+            horarios.append(dict(hora, recursos=candidatos, cantidad_recursos_disponibles=len(candidatos)))
+    return dict(datos, cantidad_personas=cantidad, horarios=horarios)
+
+
+class Preparador:
+    def __init__(self, directorio, proyectar):
+        self.raiz = Path(directorio) / "establecimientos_guardados"
+        self.proyectar = proyectar
+        self.lock = Lock()
+        self.escritura = Lock()
+        self.parar = Event()
+        self.pendientes = {}
+        self.demoras = {}
+        self.actual = None
+        self.hilo = None
+
+    def archivo(self, sitio):
+        if type(sitio) is not int or sitio <= 0:
+            raise ValueError("Establecimiento inválido")
+        return ArchivoJSON(self.raiz, f"establecimiento_{sitio}.json")
+
+    def leer(self, sitio):
+        valor = self.archivo(sitio).leer({})
+        if (not isinstance(valor, dict) or not isinstance(valor.get("servicios"), list)
+                or any(not isinstance(valor.get(k), dict) for k in ("firma", "recursos", "dias"))):
+            return {}
+        valor["dias"] = {dia: v for dia, v in valor["dias"].items() if isinstance(v, dict)}
+        return valor
+
+    def detener(self):
+        self.parar.set()
+        with self.escritura:
+            pass
+
+    def programar(self, ficha):
+        sitio = ficha.establecimiento["id_establecimiento"]
+        if not ficha.servicios or ficha.actualizado_en:
+            return
+        with self.lock:
+            if sitio != self.actual:
+                self.pendientes[sitio] = ficha
+        self.reanudar()
+
+    def reanudar(self):
+        with self.lock:
+            if self.parar.is_set() or not self.pendientes or (self.hilo and self.hilo.is_alive()):
+                return
+            self.hilo = Thread(target=self._trabajar, name="catalogo-offline", daemon=True)
+            self.hilo.start()
+
+    def _trabajar(self):
+        while not self.parar.is_set():
+            with self.lock:
+                elegible = next((s for s in self.pendientes if self.demoras.get(s, ahora()) <= ahora()), None)
+                if elegible is None:
+                    self.hilo = None
+                    return
+                ficha = self.pendientes.pop(elegible)
+                self.actual = elegible
+            try:
+                completo = self.preparar(ficha)
+            except (ValueError, OSError, TypeError, KeyError, AttributeError):
+                completo = False
+            with self.lock:
+                self.actual = None
+                if not completo:
+                    self.pendientes[elegible] = ficha
+                    self.demoras[elegible] = ahora() + BACKOFF
+
+    def guardar(self, sitio, transformar):
+        with self.escritura:
+            return not self.parar.is_set() and self.archivo(sitio).actualizar({}, transformar)
+
+    @staticmethod
+    def plan(ficha):
+        zona = ZoneInfo(ficha.establecimiento["zona_horaria"])
+        hoy = ahora().astimezone(zona).date()
+        maximo = ficha.reglas.get("anticipacion_maxima_dias", HORIZONTE)
+        limite = min(HORIZONTE, max(0, maximo)) if type(maximo) is int else HORIZONTE
+        return hoy, hoy + timedelta(days=limite)
+
+    def preparar(self, ficha):
+        sitio = ficha.establecimiento["id_establecimiento"]
+        try:
+            hoy, fin = self.plan(ficha)
+        except (KeyError, ZoneInfoNotFoundError):
+            return True
+        anterior = self.leer(sitio)
+        if not anterior and self.raiz.exists() and sum(1 for _ in self.raiz.glob("establecimiento_*.json")) >= MAX_SITIOS:
+            return True
+        servicios = [v for s in ficha.servicios[:MAX_SERVICIOS]
+                     if type((v := s.get("id_servicio"))) is int and v > 0]
+        modo = ficha.reglas.get("modo_asignacion")
+        if not servicios or modo not in {"manual", "automatica"}:
+            return True
+        desde, hasta = hoy.isoformat(), fin.isoformat()
+        activos = set(map(str, servicios))
+        reglas = {k: v for k, v in ficha.reglas.items() if k in REGLAS and type(v) in (bool, int, str)}
+        firma = {str(s["id_servicio"]): [s.get("duracion_minutos"), s.get("precio"),
+                                       ficha.establecimiento["zona_horaria"], reglas] for s in ficha.servicios
+                 if s.get("id_servicio") in servicios}
+        anterior_firma = anterior.get("firma", {})
+        compatibles = {s for s in activos if anterior_firma.get(s) == firma.get(s)}
+        dias = {d: {s: v for s, v in lista.items() if s in compatibles}
+                for d, lista in anterior.get("dias", {}).items() if desde <= d <= hasta and isinstance(lista, dict)}
+        recursos = {s: v for s, v in anterior.get("recursos", {}).items() if s in compatibles}
+        publica = CatalogoLocal.normalizar_detalle({
+            "fecha": ahora().isoformat(timespec="seconds"), "establecimiento": ficha.establecimiento,
+            "servicios": ficha.servicios, "reglas": reglas, "imagenes": ficha.imagenes,
+        })
+        plan = {"desde": desde, "hasta": hasta, "servicios": servicios, "firma": firma,
+                "modo": modo, "recursos": recursos, "dias": dias, "ficha": publica,
+                "limitado": len(ficha.servicios) > len(servicios)}
+        if not self.guardar(sitio, lambda _: plan):
+            return False
+
+        def registro(datos):
+            return {"fecha": ahora().isoformat(timespec="seconds"), "datos": self.proyectar(datos)}
+
+        for servicio in servicios if modo == "manual" else ():
+            clave = str(servicio)
+            if vigente(recursos.get(clave), FRESCURA):
+                continue
+            if self.parar.is_set():
+                return False
+            errores, datos = obtener_recursos_establecimiento(sitio, servicio, 1)
+            if errores or not isinstance(datos, list):
+                return False
+            recursos[clave] = registro(datos)
+            if not self.guardar(sitio, lambda _: plan) or self.parar.wait(PAUSA):
+                return False
+
+        for n in range((fin - hoy).days + 1):
+            dia = (hoy + timedelta(days=n)).isoformat()
+            por_servicio = dias.setdefault(dia, {})
+            for servicio in servicios:
+                clave = str(servicio)
+                if vigente(por_servicio.get(clave), FRESCURA):
+                    continue
+                if self.parar.is_set():
+                    return False
+                errores, datos = obtener_disponibilidad(sitio, servicio, dia, 1)
+                if (errores or not isinstance(datos, dict) or datos.get("modo_asignacion") != modo
+                        or seleccionar_disponibilidad(datos, 1, None) is None):
+                    return False
+                por_servicio[clave] = registro(datos)
+                if not self.guardar(sitio, lambda _: plan) or self.parar.wait(PAUSA):
+                    return False
+        return True
+
+    def estado(self, sitio):
+        with self.lock:
+            if self.actual == sitio:
+                return "Preparando para usar sin conexión…"
+        plan = self.leer(sitio)
+        servicios = plan.get("servicios", [])
+        dias = plan.get("dias", {})
+        if not servicios:
+            return "Disponibilidad aún no descargada"
+        desde, hasta = plan.get("desde", ""), plan.get("hasta", "")
+        try:
+            esperados = (date.fromisoformat(hasta) - date.fromisoformat(desde)).days + 1
+        except (ValueError, TypeError):
+            return "Descarga parcial"
+        muestras = [d.get(str(s)) for d in dias.values() for s in servicios]
+        if len(dias) < esperados or any(m is None for m in muestras) or plan.get("limitado"):
+            return "Descarga parcial"
+        if not all(vigente(m) for m in muestras):
+            return "Disponibilidad desactualizada"
+        if plan.get("modo") == "manual" and not all(vigente(plan.get("recursos", {}).get(str(s))) for s in servicios):
+            return "Descarga parcial"
+        return "Disponible sin conexión"
+
+    def datos(self, sitio, servicio, *, dia=None, cantidad=1, recurso=None):
+        plan = self.leer(sitio)
+        clave = str(servicio)
+        if dia is None:
+            copia = plan.get("recursos", {}).get(clave)
+            if vigente(copia) and isinstance(copia.get("datos"), list):
+                return [r for r in copia["datos"] if isinstance(r, dict)
+                        and type(r.get("capacidad")) is int and r["capacidad"] >= cantidad]
+            return None
+        copia = plan.get("dias", {}).get(dia, {}).get(clave)
+        if not vigente(copia):
+            return None
+        datos = seleccionar_disponibilidad(copia.get("datos"), cantidad, recurso)
+        return dict(datos, consultado_en=copia["fecha"]) if datos is not None else None
