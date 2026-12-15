@@ -19,6 +19,7 @@ requirements = python3==3.14.2,hostpython3==3.14.2,kivy==2.3.2,kivymd==2.0.0,pil
 # Configuracion visual
 orientation = all
 fullscreen = 0
+icon.filename = assets/logo.png
 
 # Permisos
 android.permissions = INTERNET,ACCESS_NETWORK_STATE
